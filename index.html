@@ -152,6 +152,7 @@
   const publicUrl = (path) => `${SUPABASE.url}/storage/v1/object/public/${BUCKET}/${encodePath(path)}`;
 
   const ICON = {
+    pencil: '<svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg>',
     friends: '<svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.3-5 6.5-5s5.7 1.5 6.5 5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.6c2.5.2 4.2 1.6 5 4.4"/></svg>',
     camera: '<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 7h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
     menuLines: '<svg viewBox="0 0 24 24" class="h-7 w-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
@@ -189,6 +190,7 @@
       imageUrl: row.image_url || row.src || "",
       subscribersOnly: !!row.subscribers_only,
       storyUntil: Number(row.story_until ?? 0),
+      isPrivate: !!row.is_private,
       likeCount: Number(stats?.like_count ?? 0),
       commentCount: Number(stats?.comment_count ?? 0),
       viewCount: Number(row.view_count ?? 0),
@@ -327,6 +329,7 @@
       hashtags: parseTags(post.description),
       subscribers_only: post.subscribersOnly,
       story_until: post.story ? Date.now() + 86400000 : null,
+      is_private: !!post.private,
     });
     if (error) throw new Error("Saved the file, but not the post: " + error.message);
     return id;
@@ -547,19 +550,31 @@
     );
   }
 
-  function openMore(id) {
+  async function openMore(id) {
     const v = S.videos.find((x) => x.id === id);
     if (!v) return;
     const own = v.ownerId === S.user?.id;
+    const { data: saved } = await sb.from("saves").select("video_id").eq("user_id", S.user.id).eq("video_id", id).maybeSingle();
+    const isSaved = !!saved;
     openSheet(`
       <div class="flex flex-col gap-2 p-4">
         <div class="flex items-center justify-between">
           <b class="text-lg">More</b>
           <button data-close class="btn-ghost px-3 py-1">Close</button>
         </div>
+        <button id="m-save" class="btn-ghost w-full text-left">${isSaved ? "Unsave" : "Save"}</button>
         <button id="m-report" class="btn-ghost w-full text-left">Report this video</button>
         ${own ? "" : `<button id="m-block" class="${blocked.has(v.ownerId) ? "btn-ghost" : "btn-danger"} w-full text-left">${blocked.has(v.ownerId) ? "Unblock" : "Block"} @${esc(v.username)}</button>`}
       </div>`);
+    $("#m-save").addEventListener("click", async () => {
+      const req = isSaved
+        ? sb.from("saves").delete().match({ user_id: S.user.id, video_id: id })
+        : sb.from("saves").insert({ user_id: S.user.id, video_id: id, created_at: Date.now() });
+      const { error } = await req;
+      if (error && error.code !== "23505") return toast("Could not save: " + error.message);
+      toast(isSaved ? "Removed from Saved" : "Saved");
+      closeSheet();
+    });
     $("#m-report").addEventListener("click", () => openReport("video", v.id, v.ownerId, "video"));
     $("#m-block")?.addEventListener("click", async () => {
       await toggleBlock(v.ownerId);
@@ -886,6 +901,10 @@
           <input id="v-subs" type="checkbox" class="h-5 w-5" />
           <span><b>Subscribers only</b><br><span class="text-zinc-400">Only people who follow you can see this post.</span></span>
         </label>
+        <label class="flex items-center gap-3 rounded-xl bg-zinc-800 p-3 text-sm">
+          <input id="v-private" type="checkbox" class="h-5 w-5" />
+          <span><b>Only me (private)</b><br><span class="text-zinc-400">Shows only in your Private tab.</span></span>
+        </label>
         <div class="h-2 overflow-hidden rounded bg-zinc-800"><div id="v-bar" class="h-full w-0 bg-gradient-to-r from-zing-pink to-zing-cyan transition-all"></div></div>
         <p id="v-msg" class="min-h-5 text-sm text-zinc-400"></p>
         <button id="v-post" class="btn-primary" disabled>Post</button>
@@ -933,7 +952,7 @@
       btn.disabled = true;
       msg("Uploading...");
       try {
-        const id = await publish(file, { title, description, subscribersOnly: $("#v-subs").checked, story }, (p) => {
+        const id = await publish(file, { title, description, subscribersOnly: $("#v-subs").checked, story, private: $("#v-private").checked }, (p) => {
           $("#v-bar").style.width = `${Math.round(p * 100)}%`;
         });
         closeSheet();
@@ -1130,6 +1149,7 @@
         <div class="flex items-center justify-between px-4 pt-3">
           <b class="text-lg">${esc(handle)}</b>
           <div class="flex items-center gap-4">
+            ${own ? `<button id="pedit-top" class="p-1" aria-label="Edit profile">${ICON.pencil}</button>` : ""}
             <button id="psearch" class="p-1" aria-label="Search">${ICON.search}</button>
             <button id="pmenu" class="p-1" aria-label="Menu">${ICON.menuLines}</button>
           </div>
@@ -1152,8 +1172,11 @@
         </div>
 
         <div class="px-4 pt-3">
+          ${prof.display_name
+            ? `<p class="text-sm font-bold">${esc(prof.display_name)}</p>`
+            : own ? `<button id="padd-name" class="text-sm font-bold text-zing-violet">+ Add name</button>` : ""}
           ${own
-            ? `<button id="pnote" class="text-left text-sm ${prof.note ? "text-zinc-100" : "text-zinc-500"}">${prof.note ? esc(prof.note) : "Share a note..."}</button>`
+            ? `<button id="pnote" class="text-left text-sm ${prof.note ? "text-zinc-100" : "text-zinc-500"}">${prof.note ? esc(prof.note) : "What's up? Share a note..."}</button>`
             : `<p class="text-sm text-zinc-100">${esc(prof.note || "")}</p>`}
           <span class="mt-2 inline-block rounded-full border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300">Creator</span>
         </div>
@@ -1166,10 +1189,11 @@
              </div>`
           : `<div class="mt-4 px-4"><button id="follow-btn" class="${followingNow ? "btn-ghost" : "btn-primary"} w-full">${followingNow ? "Following" : "Follow"}</button></div>`}
 
-        <div class="mt-5 grid grid-cols-3 border-t border-zinc-800 text-sm">
-          <button data-ptab="posts" class="py-3 font-bold">Posts</button>
-          <button data-ptab="reels" class="py-3 font-bold">Reels</button>
-          <button data-ptab="story" class="py-3 font-bold">Story</button>
+        <div class="mt-5 flex overflow-x-auto border-t border-zinc-800 text-sm">
+          ${(own
+            ? [["posts", "Posts"], ["reels", "Reels"], ["story", "Story"], ["private", "Private"], ["saved", "Saved"], ["liked", "Liked"]]
+            : [["posts", "Posts"], ["reels", "Reels"], ["story", "Story"]]
+          ).map(([k, label]) => `<button data-ptab="${k}" class="shrink-0 px-4 py-3 font-bold">${label}</button>`).join("")}
         </div>
         <div id="pgrid" class="grid grid-cols-3 gap-1 px-1 pb-4"></div>
       </section>`;
@@ -1187,6 +1211,8 @@
       $("#pedit").addEventListener("click", openEdit);
       $("#pcam").addEventListener("click", openEdit);
       $("#pnote").addEventListener("click", openEdit);
+      $("#pedit-top").addEventListener("click", openEdit);
+      $("#padd-name")?.addEventListener("click", openEdit);
       $("#open-dash").addEventListener("click", () => go("dashboard"));
       $("#pstory").addEventListener("click", () => openUpload(true));
     } else {
@@ -1212,8 +1238,9 @@
 
     const now = Date.now();
     const stories = vids.filter((v) => v.storyUntil > now);
-    const posts = vids.filter((v) => !v.storyUntil);
-    S.profileVideos = { posts, stories };
+    const posts = vids.filter((v) => !v.storyUntil && !v.isPrivate);
+    const privates = vids.filter((v) => !v.storyUntil && v.isPrivate);
+    S.profileVideos = { posts, stories, privates };
 
     $("#cnt-posts").textContent = fmt(posts.length);
     $("#cnt-followers").textContent = fmt(followers);
@@ -1223,17 +1250,26 @@
     paintProfileGrid();
   }
 
-  // Posts = everything you published (photos and videos). Reels = videos only. Story = active 24-hour stories.
-  function paintProfileGrid() {
+  // Fetches full post rows (with counts) for a list of video ids, keeping the given order.
+  async function fetchByIds(ids) {
+    if (!ids.length) return [];
+    const [rows, stats] = await Promise.all([
+      sb.from("videos").select("*").in("id", ids),
+      sb.from("video_stats").select("*").in("video_id", ids),
+    ]);
+    if (rows.error) throw rows.error;
+    const byId = new Map((stats.data || []).map((s) => [s.video_id, s]));
+    const out = new Map(rows.data.map((r) => [r.id, normalize(r, byId.get(r.id))]));
+    return ids.map((id) => out.get(id)).filter(Boolean);
+  }
+
+  // Posts = public posts. Reels = videos only. Story = active 24-hour stories. Private = owner only.
+  // Saved and Liked are loaded when the tab is opened.
+  async function paintProfileGrid() {
     const tab = S.profileTab || "posts";
-    const data = S.profileVideos || { posts: [], stories: [] };
+    const data = S.profileVideos || { posts: [], stories: [], privates: [] };
     let list = data.posts;
     let empty = "No posts yet.";
-    if (tab === "reels") { list = data.posts.filter((v) => v.mediaType === "video"); empty = "No reels yet."; }
-    if (tab === "story") { list = data.stories; empty = "No active stories. Tap + Story to add one."; }
-    $("#pgrid").innerHTML = list.length
-      ? list.map((v) => tileHtml(v, "♥", v.likeCount)).join("")
-      : `<p class="col-span-3 py-8 text-center text-sm text-zinc-500">${empty}</p>`;
     document.querySelectorAll("[data-ptab]").forEach((b) => {
       const on = b.dataset.ptab === tab;
       b.classList.toggle("border-b-2", on);
@@ -1241,6 +1277,32 @@
       b.classList.toggle("text-white", on);
       b.classList.toggle("text-zinc-500", !on);
     });
+    if (tab === "reels") { list = data.posts.filter((v) => v.mediaType === "video"); empty = "No reels yet."; }
+    if (tab === "story") { list = data.stories; empty = "No active stories. Tap + Story to add one."; }
+    if (tab === "private") { list = data.privates; empty = "Only you can see private posts. Tick Only me when you post."; }
+    if (tab === "saved" || tab === "liked") {
+      $("#pgrid").innerHTML = `<p class="col-span-3 py-8 text-center text-sm text-zinc-500">Loading...</p>`;
+      try {
+        if (tab === "saved") {
+          const { data: rows, error } = await sb.from("saves").select("video_id").eq("user_id", S.user.id).order("created_at", { ascending: false }).limit(200);
+          if (error) throw error;
+          list = await fetchByIds(rows.map((r) => r.video_id));
+          empty = "Nothing saved yet. Tap More on a video, then Save.";
+        } else {
+          const { data: rows, error } = await sb.from("reactions").select("video_id").eq("user_id", S.user.id).eq("kind", "like").order("created_at", { ascending: false }).limit(200);
+          if (error) throw error;
+          list = await fetchByIds(rows.map((r) => r.video_id));
+          empty = "Nothing liked yet.";
+        }
+      } catch (err) {
+        list = [];
+        empty = "Could not load: " + err.message;
+      }
+      if (S.profileTab !== tab) return; // the user moved to another tab while loading
+    }
+    $("#pgrid").innerHTML = list.length
+      ? list.map((v) => tileHtml(v, "♥", v.likeCount)).join("")
+      : `<p class="col-span-3 px-4 py-8 text-center text-sm text-zinc-500">${empty}</p>`;
   }
 
   // Followers or Following list. Tapping a person opens their profile.
