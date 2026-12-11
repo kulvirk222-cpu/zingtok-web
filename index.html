@@ -38,7 +38,7 @@
 <div id="app" class="relative mx-auto h-[100dvh] w-full max-w-md overflow-hidden bg-black">
 
   <!-- Sign in -->
-  <section id="auth" class="hidden absolute inset-0 z-50 flex-col justify-center gap-4 bg-gradient-to-b from-zing-pink/30 via-black to-black p-6">
+  <section id="auth" class="hidden absolute inset-0 z-50 flex-col justify-center gap-4 overflow-y-auto bg-gradient-to-b from-zing-pink/30 via-black to-black p-6">
     <h1 class="text-4xl font-extrabold tracking-tight">ZingTok</h1>
     <p class="text-sm text-zinc-300">Short videos with live likes and comments.</p>
 
@@ -47,29 +47,30 @@
     <div class="flex items-center gap-3 text-xs text-zinc-500"><span class="h-px flex-1 bg-zinc-700"></span>or<span class="h-px flex-1 bg-zinc-700"></span></div>
 
     <div class="flex gap-2 text-sm">
-      <button data-auth-tab="email" class="chip">Email</button>
-      <button data-auth-tab="phone" class="chip">Phone</button>
+      <button data-auth-tab="login" class="chip">Log in</button>
+      <button data-auth-tab="signup" class="chip">Create account</button>
     </div>
 
-    <div id="auth-email-panel" class="flex flex-col gap-3">
-      <input id="auth-email" type="email" placeholder="Email" autocomplete="email" class="input" />
-      <button id="auth-email-send" type="button" class="btn-primary">Send code</button>
-      <div id="auth-email-code-row" class="hidden flex-col gap-3">
-        <input id="auth-email-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="Code from your email" class="input" />
-        <button id="auth-email-verify" type="button" class="btn-primary">Verify and continue</button>
-      </div>
+    <div id="auth-login-panel" class="flex flex-col gap-3">
+      <input id="li-email" type="email" placeholder="Email" autocomplete="email" class="input" />
+      <input id="li-password" type="password" placeholder="Password" autocomplete="current-password" class="input" />
+      <button id="auth-login-submit" type="button" class="btn-primary">Log in</button>
     </div>
 
-    <div id="auth-phone-panel" class="hidden flex-col gap-3">
-      <input id="auth-phone" type="tel" placeholder="+91 98765 43210" autocomplete="tel" class="input" />
-      <button id="auth-phone-send" type="button" class="btn-primary">Send code</button>
-      <div id="auth-phone-code-row" class="hidden flex-col gap-3">
-        <input id="auth-phone-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="Code from the SMS" class="input" />
-        <button id="auth-phone-verify" type="button" class="btn-primary">Verify and continue</button>
-      </div>
+    <div id="auth-signup-panel" class="hidden flex-col gap-3">
+      <input id="su-name" maxlength="24" placeholder="Name or username" autocomplete="nickname" class="input" />
+      <input id="su-email" type="email" placeholder="Email" autocomplete="email" class="input" />
+      <input id="su-password" type="password" placeholder="Password (6+ characters)" autocomplete="new-password" class="input" />
+      <select id="su-gender" class="input">
+        <option value="">Gender</option>
+        <option value="male">Male</option>
+        <option value="female">Female</option>
+        <option value="other">Other</option>
+      </select>
+      <label class="flex items-start gap-2 text-sm text-zinc-300"><input id="su-18" type="checkbox" class="mt-1" /> I am 18 years or older.</label>
+      <button id="auth-signup-submit" type="button" class="btn-primary">Create account</button>
     </div>
 
-    <button id="auth-guest" type="button" class="btn-ghost">Continue as guest</button>
     <p id="auth-msg" class="min-h-5 text-sm text-zing-cyan"></p>
   </section>
 
@@ -304,7 +305,10 @@
   const show = (el, on, cls = "flex") => { el.classList.toggle("hidden", !on); el.classList.toggle(cls, on); };
   const friendly = (err) => (/security purposes|seconds|too many/i.test(err.message) ? "Please wait a moment, then try again." : err.message);
 
-  // Reads the profile once per sign-in. A new account has no display name yet, so it gets the setup step.
+  // While a sign-up is saving its profile, the onboarding step must not open.
+  let signupInProgress = false;
+
+  // Reads the profile once per sign-in. A profile without a display name gets the setup step.
   async function loadProfile(uid) {
     const { data } = await sb.from("profiles").select("handle, display_name").eq("id", uid).maybeSingle();
     return { handle: data?.handle ?? "@you", displayName: data?.display_name ?? null };
@@ -321,7 +325,7 @@
         const p = await loadProfile(user.id);
         S.handle = p.handle;
         showApp();
-        if (!p.displayName) openOnboarding();
+        if (!p.displayName && !signupInProgress) openOnboarding();
       }
     }, 0);
   });
@@ -344,28 +348,9 @@
     loadBlocked().then(() => go("home"));
   }
 
-  // Resend button counts down, so the user is not blocked by the provider's cooldown message.
-  function startCooldown(btn, label, seconds = 60) {
-    let left = seconds;
-    clearInterval(startCooldown.timer);
-    const tick = () => {
-      if (left <= 0) {
-        clearInterval(startCooldown.timer);
-        btn.disabled = false;
-        btn.textContent = label;
-        return;
-      }
-      btn.disabled = true;
-      btn.textContent = `${label} (${left}s)`;
-      left -= 1;
-    };
-    tick();
-    startCooldown.timer = setInterval(tick, 1000);
-  }
-
-  function paintAuthTabs(tab = "email") {
-    show($("#auth-email-panel"), tab === "email");
-    show($("#auth-phone-panel"), tab === "phone");
+  function paintAuthTabs(tab = "login") {
+    show($("#auth-login-panel"), tab === "login");
+    show($("#auth-signup-panel"), tab === "signup");
     document.querySelectorAll("[data-auth-tab]").forEach((b) => {
       const on = b.dataset.authTab === tab;
       b.style.background = on ? "#fff" : "";
@@ -377,9 +362,9 @@
     b.addEventListener("click", () => paintAuthTabs(b.dataset.authTab)),
   );
 
-  // Google: a redirect to Google, then straight back into the app (no extra steps).
+  // Google: a redirect to Google, then straight back into the app.
   $("#auth-google").addEventListener("click", async () => {
-    setAuthMsg("Opening Google…");
+    setAuthMsg("Opening Google...");
     const { error } = await sb.auth.signInWithOAuth({
       provider: "google",
       options: { redirectTo: location.origin + location.pathname },
@@ -387,56 +372,67 @@
     if (error) setAuthMsg("Google sign-in is not set up yet: " + error.message);
   });
 
-  // Email: a 6-digit code, typed in the app. No email link to open.
-  $("#auth-email-send").addEventListener("click", async () => {
-    const email = $("#auth-email").value.trim();
+  // Log in with email and password. No code, no email link.
+  $("#auth-login-submit").addEventListener("click", async () => {
+    const email = $("#li-email").value.trim();
+    const password = $("#li-password").value;
+    if (!email.includes("@")) return setAuthMsg("Enter your email.");
+    if (!password) return setAuthMsg("Enter your password.");
+    const { error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) setAuthMsg(/invalid login/i.test(error.message) ? "Email or password is wrong." : friendly(error));
+  });
+
+  // Create an account with email and password. The account opens straight away (Confirm email must be off).
+  $("#auth-signup-submit").addEventListener("click", async () => {
+    const name = $("#su-name").value.trim();
+    const email = $("#su-email").value.trim();
+    const password = $("#su-password").value;
+    const gender = $("#su-gender").value;
+    const adult = $("#su-18").checked;
+    if (name.length < 2) return setAuthMsg("Enter a name of at least 2 characters.");
+    const handle = cleanHandle(name);
+    if (!handle) return setAuthMsg("Use letters, numbers, _ or . in your name.");
     if (!email.includes("@")) return setAuthMsg("Enter a valid email.");
-    const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
-    if (error) return setAuthMsg(friendly(error));
-    show($("#auth-email-code-row"), true);
-    setAuthMsg("Code sent. Check your inbox and spam folder.");
-    startCooldown($("#auth-email-send"), "Send code");
-  });
-  $("#auth-email-verify").addEventListener("click", async () => {
-    const email = $("#auth-email").value.trim();
-    const token = $("#auth-email-code").value.trim();
-    if (!/^\d{6,8}$/.test(token)) return setAuthMsg("Enter the code from the email.");
-    const { error } = await sb.auth.verifyOtp({ email, token, type: "email" });
-    if (error) setAuthMsg("That code did not work. Check it, or send a new one.");
+    if (password.length < 6) return setAuthMsg("Password must be at least 6 characters.");
+    if (!gender) return setAuthMsg("Choose a gender option.");
+    if (!adult) return setAuthMsg("You must confirm that you are 18 or older.");
+
+    const { data: taken } = await sb.from("profiles").select("id").eq("handle", handle).maybeSingle();
+    if (taken) return setAuthMsg("That name is taken. Try another.");
+
+    signupInProgress = true;
+    try {
+      const { data, error } = await sb.auth.signUp({ email, password });
+      if (error) return setAuthMsg(friendly(error));
+      if (!data.session) {
+        return setAuthMsg("Account created, but this project still asks for email confirmation. Turn off Confirm email in Supabase.");
+      }
+      const { error: pErr } = await sb.from("profiles")
+        .update({ handle, display_name: name, gender, is_18_plus: true })
+        .eq("id", data.user.id);
+      if (pErr) return setAuthMsg("Account created, but the profile could not be saved: " + pErr.message);
+      S.handle = handle;
+      toast("Welcome to ZingTok!");
+    } finally {
+      signupInProgress = false;
+    }
   });
 
-  // Phone: an SMS code. Needs an SMS provider turned on in Supabase.
-  $("#auth-phone-send").addEventListener("click", async () => {
-    const phone = $("#auth-phone").value.replace(/\s+/g, "");
-    if (!/^\+[1-9]\d{7,14}$/.test(phone)) return setAuthMsg("Use the full number with country code, for example +919876543210.");
-    const { error } = await sb.auth.signInWithOtp({ phone, options: { shouldCreateUser: true } });
-    if (error) return setAuthMsg(friendly(error));
-    show($("#auth-phone-code-row"), true);
-    setAuthMsg("Code sent by SMS.");
-    startCooldown($("#auth-phone-send"), "Send code");
-  });
-  $("#auth-phone-verify").addEventListener("click", async () => {
-    const phone = $("#auth-phone").value.replace(/\s+/g, "");
-    const token = $("#auth-phone-code").value.trim();
-    if (!/^\d{6,8}$/.test(token)) return setAuthMsg("Enter the code from the SMS.");
-    const { error } = await sb.auth.verifyOtp({ phone, token, type: "sms" });
-    if (error) setAuthMsg("That code did not work. Check it, or send a new one.");
-  });
-
-  $("#auth-guest").addEventListener("click", async () => {
-    setAuthMsg("Starting guest mode…");
-    const { error } = await sb.auth.signInAnonymously();
-    if (error) setAuthMsg("Guest mode needs Anonymous sign-ins turned on in Supabase (Authentication > Providers > Anonymous).");
-  });
-
-  // New accounts pick a name here. The name becomes the public handle, so it must be unique.
+  // Asked once after Google sign-in, or for an account that has no profile details yet.
   function openOnboarding() {
     openSheet(`
       <div class="flex flex-col gap-3 p-6">
         <b class="text-lg">Set up your profile</b>
-        <p class="text-sm text-zinc-400">This is how people will see you. You can change it later.</p>
+        <p class="text-sm text-zinc-400">This is how people will see you. You can change the name later.</p>
         <input id="ob-name" maxlength="24" placeholder="Your name" class="input" />
         <input id="ob-city" maxlength="60" placeholder="City (optional)" class="input" />
+        <select id="ob-gender" class="input">
+          <option value="">Gender</option>
+          <option value="male">Male</option>
+          <option value="female">Female</option>
+          <option value="other">Other</option>
+        </select>
+        <label class="flex items-start gap-2 text-sm text-zinc-300"><input id="ob-18" type="checkbox" class="mt-1" /> I am 18 years or older.</label>
         <p id="ob-msg" class="min-h-5 text-sm text-zinc-400"></p>
         <button id="ob-save" class="btn-primary">Continue</button>
       </div>`);
@@ -444,9 +440,14 @@
       const name = $("#ob-name").value.trim();
       if (name.length < 2) return ($("#ob-msg").textContent = "Enter at least 2 characters.");
       const handle = cleanHandle(name);
-      if (!handle) return ($("#ob-msg").textContent = "Use letters, numbers, _ or .");
+      if (!handle) return ($("#ob-msg").textContent = "Use letters, numbers, _ or . in your name.");
+      const gender = $("#ob-gender").value;
+      if (!gender) return ($("#ob-msg").textContent = "Choose a gender option.");
+      if (!$("#ob-18").checked) return ($("#ob-msg").textContent = "You must confirm that you are 18 or older.");
       const city = $("#ob-city").value.trim() || null;
-      const { error } = await sb.from("profiles").update({ handle, display_name: name, city }).eq("id", S.user.id);
+      const { error } = await sb.from("profiles")
+        .update({ handle, display_name: name, city, gender, is_18_plus: true })
+        .eq("id", S.user.id);
       if (error) {
         return ($("#ob-msg").textContent = /duplicate|unique/i.test(error.message) ? "That name is taken. Try another." : error.message);
       }
@@ -1156,7 +1157,7 @@
   });
 
   renderNav();
-  paintAuthTabs("email");
+  paintAuthTabs("login");
 </script>
 </body>
 </html>
