@@ -139,6 +139,7 @@
   const publicUrl = (path) => `${SUPABASE.url}/storage/v1/object/public/${BUCKET}/${encodePath(path)}`;
 
   const ICON = {
+    camera: '<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 7h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
     menuLines: '<svg viewBox="0 0 24 24" class="h-7 w-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
     more: '<svg viewBox="0 0 24 24" class="h-8 w-8" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
     home: '<svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/></svg>',
@@ -173,6 +174,7 @@
       mediaType: row.media_type || "video",
       imageUrl: row.image_url || row.src || "",
       subscribersOnly: !!row.subscribers_only,
+      storyUntil: Number(row.story_until ?? 0),
       likeCount: Number(stats?.like_count ?? 0),
       commentCount: Number(stats?.comment_count ?? 0),
       viewCount: Number(row.view_count ?? 0),
@@ -300,7 +302,7 @@
       id,
       owner_id: uid,
       handle: S.handle,
-      title: post.title,
+      title: post.title || null,
       caption: post.description,
       sound: "Original sound",
       tone: 0,
@@ -310,6 +312,7 @@
       thumbnail_url: thumbUrl || null,
       hashtags: parseTags(post.description),
       subscribers_only: post.subscribersOnly,
+      story_until: post.story ? Date.now() + 86400000 : null,
     });
     if (error) throw new Error("Saved the file, but not the post: " + error.message);
     return id;
@@ -576,7 +579,7 @@
     if (!S.user || S.view !== "home") return;
     try {
       const { videos, mine } = await fetchVideos();
-      S.videos = videos;
+      S.videos = videos.filter((v) => !(v.storyUntil > Date.now()));
       S.likedIds = mine;
       renderFeedSync();
     } catch (err) {
@@ -847,12 +850,12 @@
   $("#sheet").addEventListener("click", (e) => { if (e.target.closest("[data-close]")) closeSheet(); });
 
   // ============================ UPLOAD ============================
-  function openUpload() {
+  function openUpload(story = false) {
     if (!S.user) return toast("Sign in first");
     openSheet(`
       <div class="flex max-h-[90dvh] flex-col gap-3 overflow-y-auto p-4">
         <div class="flex items-center justify-between">
-          <b class="text-lg">New post</b>
+          <b class="text-lg">${story ? "New story (shows for 24 hours)" : "New post"}</b>
           <button data-close class="btn-ghost px-3 py-1">Close</button>
         </div>
         <label class="block cursor-pointer rounded-xl border-2 border-dashed border-zinc-700 p-6 text-center text-sm text-zinc-300">
@@ -911,12 +914,12 @@
       const title = $("#v-title").value.trim();
       const description = $("#v-cap").value.trim();
       if (!file) return;
-      if (!title) return msg("Add a title.");
+      if (!title && !story) return msg("Add a title.");
       const btn = $("#v-post");
       btn.disabled = true;
       msg("Uploading...");
       try {
-        const id = await publish(file, { title, description, subscribersOnly: $("#v-subs").checked }, (p) => {
+        const id = await publish(file, { title, description, subscribersOnly: $("#v-subs").checked, story }, (p) => {
           $("#v-bar").style.width = `${Math.round(p * 100)}%`;
         });
         closeSheet();
@@ -1081,68 +1084,210 @@
 
   async function renderProfile(ownerId) {
     const own = ownerId === S.user.id;
-    const following = own ? false : await isFollowing(ownerId);
+    S.profileTab = S.profileTab || "posts";
+    const [profRes, followingNow] = await Promise.all([
+      sb.from("profiles").select("handle, display_name, avatar_url, cover_url, note").eq("id", ownerId).maybeSingle(),
+      own ? Promise.resolve(false) : isFollowing(ownerId),
+    ]);
+    const prof = profRes.data || {};
+    const handle = prof.handle || (own ? S.handle : "@creator");
+    const initial = handle.replace("@", "").charAt(0).toUpperCase() || "?";
+
     $("#view").innerHTML = `
-      <section class="h-full overflow-y-auto px-4 pb-24 pt-6">
-        <div class="relative flex flex-col items-center gap-2">
-          <button id="pmenu" class="absolute right-0 top-0 p-2" aria-label="Menu">${ICON.menuLines}</button>
-          <div id="pav" class="flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-zing-pink to-zing-cyan text-3xl font-extrabold">?</div>
-          <h2 id="pname" class="text-lg font-bold"></h2>
-          <p id="pstats" class="text-sm text-zinc-400">Loading...</p>
+      <section class="h-full overflow-y-auto pb-24">
+        <div class="relative h-32 w-full bg-gradient-to-r from-zing-pink/50 to-zing-violet/60">
+          ${prof.cover_url ? `<img src="${esc(prof.cover_url)}" alt="" class="h-full w-full object-cover" />` : ""}
         </div>
-        ${own ? `
-          <form id="hform" class="mt-5 flex gap-2">
-            <input id="hinput" maxlength="25" class="input" value="${esc(S.handle)}" aria-label="Your handle" />
-            <button class="btn-primary px-4" type="submit">Save</button>
-          </form>
-          <button id="open-dash" class="btn-ghost mt-3 w-full">Dashboard</button>` : `
-          <div class="mt-4 flex gap-2">
-            <button id="follow-btn" class="${following ? "btn-ghost" : "btn-primary"} flex-1">${following ? "Following" : "Follow"}</button>
-          </div>`}
-        <div id="pgrid" class="mt-6 grid grid-cols-3 gap-1"></div>
+        <div class="flex items-center justify-between px-4 pt-3">
+          <b class="text-lg">${esc(handle)}</b>
+          <div class="flex items-center gap-4">
+            <button id="psearch" class="p-1" aria-label="Search">${ICON.search}</button>
+            <button id="pmenu" class="p-1" aria-label="Menu">${ICON.menuLines}</button>
+          </div>
+        </div>
+
+        <div class="-mt-6 flex items-end gap-3 px-4">
+          <div class="relative shrink-0">
+            <div class="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-2 border-black bg-gradient-to-br from-zing-pink to-zing-cyan text-3xl font-extrabold">
+              ${prof.avatar_url ? `<img src="${esc(prof.avatar_url)}" alt="" class="h-full w-full object-cover" />` : esc(initial)}
+            </div>
+            ${own ? `<button id="pcam" class="absolute bottom-0 right-0 rounded-full bg-zing-cyan p-1 text-black" aria-label="Change photo">${ICON.camera}</button>` : ""}
+          </div>
+          <div class="grid flex-1 grid-cols-5 pb-1 text-center">
+            <div><b id="cnt-posts" class="block text-base">–</b><span class="text-[11px] text-zinc-400">Posts</span></div>
+            <button id="cnt-followers-btn" class="text-center"><b id="cnt-followers" class="block text-base">–</b><span class="text-[11px] text-zinc-400">Followers</span></button>
+            <button id="cnt-following-btn" class="text-center"><b id="cnt-following" class="block text-base">–</b><span class="text-[11px] text-zinc-400">Following</span></button>
+            <div><b id="cnt-likes" class="block text-base">–</b><span class="text-[11px] text-zinc-400">Likes</span></div>
+            <div><b id="cnt-views" class="block text-base">–</b><span class="text-[11px] text-zinc-400">Views</span></div>
+          </div>
+        </div>
+
+        <div class="px-4 pt-3">
+          ${own
+            ? `<button id="pnote" class="text-left text-sm ${prof.note ? "text-zinc-100" : "text-zinc-500"}">${prof.note ? esc(prof.note) : "Share a note..."}</button>`
+            : `<p class="text-sm text-zinc-100">${esc(prof.note || "")}</p>`}
+          <span class="mt-2 inline-block rounded-full border border-zinc-700 px-2 py-0.5 text-[11px] text-zinc-300">Creator</span>
+        </div>
+
+        ${own
+          ? `<div class="mt-4 grid grid-cols-3 gap-2 px-4">
+               <button id="pedit" class="btn-ghost py-2 text-sm">Edit profile</button>
+               <button id="open-dash" class="rounded-xl bg-blue-600 py-2 text-sm font-bold text-white">Dashboard</button>
+               <button id="pstory" class="btn-ghost py-2 text-sm">+ Story</button>
+             </div>`
+          : `<div class="mt-4 px-4"><button id="follow-btn" class="${followingNow ? "btn-ghost" : "btn-primary"} w-full">${followingNow ? "Following" : "Follow"}</button></div>`}
+
+        <div class="mt-5 grid grid-cols-3 border-t border-zinc-800 text-sm">
+          <button data-ptab="posts" class="py-3 font-bold">Posts</button>
+          <button data-ptab="reels" class="py-3 font-bold">Reels</button>
+          <button data-ptab="story" class="py-3 font-bold">Story</button>
+        </div>
+        <div id="pgrid" class="grid grid-cols-3 gap-1 px-1 pb-4"></div>
       </section>`;
 
     $("#pmenu").addEventListener("click", () => openProfileMenu(ownerId, own));
+    $("#psearch").addEventListener("click", () => go("discover"));
+    document.querySelectorAll("[data-ptab]").forEach((b) =>
+      b.addEventListener("click", () => { S.profileTab = b.dataset.ptab; paintProfileGrid(); }),
+    );
+    $("#cnt-followers-btn").addEventListener("click", () => openFollowList(ownerId, "followers"));
+    $("#cnt-following-btn").addEventListener("click", () => openFollowList(ownerId, "following"));
 
     if (own) {
-      $("#hform").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const handle = cleanHandle($("#hinput").value);
-        if (!handle) return toast("Use letters, numbers, _ or .");
-        const { error } = await sb.from("profiles").update({ handle }).eq("id", S.user.id);
-        if (error) return toast("Could not save: " + error.message);
-        S.handle = handle;
-        toast("Name updated");
-        renderProfile(S.user.id);
-      });
+      const openEdit = () => openEditProfile({ handle, note: prof.note });
+      $("#pedit").addEventListener("click", openEdit);
+      $("#pcam").addEventListener("click", openEdit);
+      $("#pnote").addEventListener("click", openEdit);
       $("#open-dash").addEventListener("click", () => go("dashboard"));
+      $("#pstory").addEventListener("click", () => openUpload(true));
     } else {
-      $("#follow-btn").addEventListener("click", () => toggleFollow(ownerId, following));
+      $("#follow-btn").addEventListener("click", () => toggleFollow(ownerId, followingNow));
     }
 
     let vids = [];
     let followers = 0;
+    let followingCount = 0;
     try {
-      const [feed, f] = await Promise.all([
+      const [feed, fw, fg] = await Promise.all([
         fetchVideos(ownerId),
         sb.from("follows").select("follower_id", { count: "exact", head: true }).eq("followed_id", ownerId),
+        sb.from("follows").select("followed_id", { count: "exact", head: true }).eq("follower_id", ownerId),
       ]);
       vids = feed.videos;
-      followers = f.count ?? 0;
+      followers = fw.count ?? 0;
+      followingCount = fg.count ?? 0;
     } catch (err) {
       toast("Could not load posts: " + err.message);
     }
     if (S.view !== "profile") return;
 
-    const name = own ? S.handle : "@" + (vids[0]?.username || "creator");
-    $("#pname").textContent = name;
-    $("#pav").textContent = name.replace("@", "").charAt(0).toUpperCase() || "?";
-    const likes = vids.reduce((s, v) => s + v.likeCount, 0);
-    const views = vids.reduce((s, v) => s + v.viewCount, 0);
-    $("#pstats").textContent = `${vids.length} posts · ${fmt(followers)} followers · ${fmt(likes)} likes · ${fmt(views)} views`;
-    $("#pgrid").innerHTML = vids.length
-      ? vids.map((v) => tileHtml(v, "▶", v.viewCount)).join("")
-      : `<p class="col-span-3 text-center text-sm text-zinc-500">${own ? "No posts yet. Tap + to post your first one." : "No posts yet."}</p>`;
+    const now = Date.now();
+    const stories = vids.filter((v) => v.storyUntil > now);
+    const posts = vids.filter((v) => !v.storyUntil);
+    S.profileVideos = { posts, stories };
+
+    $("#cnt-posts").textContent = fmt(posts.length);
+    $("#cnt-followers").textContent = fmt(followers);
+    $("#cnt-following").textContent = fmt(followingCount);
+    $("#cnt-likes").textContent = fmt(posts.reduce((n, v) => n + v.likeCount, 0));
+    $("#cnt-views").textContent = fmt(posts.reduce((n, v) => n + v.viewCount, 0));
+    paintProfileGrid();
+  }
+
+  // Posts = everything you published (photos and videos). Reels = videos only. Story = active 24-hour stories.
+  function paintProfileGrid() {
+    const tab = S.profileTab || "posts";
+    const data = S.profileVideos || { posts: [], stories: [] };
+    let list = data.posts;
+    let empty = "No posts yet.";
+    if (tab === "reels") { list = data.posts.filter((v) => v.mediaType === "video"); empty = "No reels yet."; }
+    if (tab === "story") { list = data.stories; empty = "No active stories. Tap + Story to add one."; }
+    $("#pgrid").innerHTML = list.length
+      ? list.map((v) => tileHtml(v, "♥", v.likeCount)).join("")
+      : `<p class="col-span-3 py-8 text-center text-sm text-zinc-500">${empty}</p>`;
+    document.querySelectorAll("[data-ptab]").forEach((b) => {
+      const on = b.dataset.ptab === tab;
+      b.classList.toggle("border-b-2", on);
+      b.classList.toggle("border-white", on);
+      b.classList.toggle("text-white", on);
+      b.classList.toggle("text-zinc-500", !on);
+    });
+  }
+
+  // Followers or Following list. Tapping a person opens their profile.
+  async function openFollowList(ownerId, kind) {
+    const [keyCol, valCol] = kind === "followers" ? ["followed_id", "follower_id"] : ["follower_id", "followed_id"];
+    const { data, error } = await sb.from("follows").select(valCol).eq(keyCol, ownerId).limit(200);
+    if (error) return toast("Could not load list: " + error.message);
+    const ids = data.map((r) => r[valCol]);
+    let people = [];
+    if (ids.length) {
+      const res = await sb.from("profiles").select("id, handle, avatar_url").in("id", ids);
+      people = res.data || [];
+    }
+    openSheet(`
+      <div class="flex max-h-[80dvh] flex-col gap-2 overflow-y-auto p-4">
+        <div class="flex items-center justify-between">
+          <b class="text-lg">${kind === "followers" ? "Followers" : "Following"}</b>
+          <button data-close class="btn-ghost px-3 py-1">Close</button>
+        </div>
+        ${people.length
+          ? people.map((p) => `<button data-person="${esc(p.id)}" class="flex items-center gap-3 rounded-xl bg-zinc-800 p-2 text-left">
+              <span class="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-zinc-600 text-sm font-bold">${p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" class="h-full w-full object-cover" />` : esc((p.handle || "?").replace("@", "").charAt(0).toUpperCase())}</span>
+              <span class="font-semibold">${esc(p.handle)}</span></button>`).join("")
+          : `<p class="text-sm text-zinc-500">No one yet.</p>`}
+      </div>`);
+    $("#sheet-panel").querySelectorAll("[data-person]").forEach((b) =>
+      b.addEventListener("click", () => { closeSheet(); go("profile", { ownerId: b.dataset.person }); }),
+    );
+  }
+
+  // Edit profile: photo, cover, username and note. Photos are uploaded to your own folder.
+  function openEditProfile(current) {
+    openSheet(`
+      <div class="flex max-h-[90dvh] flex-col gap-3 overflow-y-auto p-4">
+        <div class="flex items-center justify-between">
+          <b class="text-lg">Edit profile</b>
+          <button data-close class="btn-ghost px-3 py-1">Close</button>
+        </div>
+        <label class="text-xs text-zinc-400" for="ep-avatar">Profile photo (JPEG or PNG)</label>
+        <input id="ep-avatar" type="file" accept="image/jpeg,image/png" class="input" />
+        <label class="text-xs text-zinc-400" for="ep-cover">Cover photo (JPEG or PNG)</label>
+        <input id="ep-cover" type="file" accept="image/jpeg,image/png" class="input" />
+        <label class="text-xs text-zinc-400" for="ep-name">Username</label>
+        <input id="ep-name" maxlength="25" class="input" value="${esc(current.handle)}" />
+        <label class="text-xs text-zinc-400" for="ep-note">Note (shows under your name)</label>
+        <input id="ep-note" maxlength="60" class="input" value="${esc(current.note || "")}" />
+        <p id="ep-msg" class="min-h-5 text-sm text-zinc-400"></p>
+        <button id="ep-save" class="btn-primary">Save</button>
+      </div>`);
+
+    $("#ep-save").addEventListener("click", async () => {
+      const msg = (t) => ($("#ep-msg").textContent = t);
+      const handle = cleanHandle($("#ep-name").value);
+      if (!handle) return msg("Use letters, numbers, _ or . in the username.");
+      const patch = { handle, note: $("#ep-note").value.trim() || null };
+      try {
+        msg("Saving...");
+        for (const [inputId, column, label] of [["#ep-avatar", "avatar_url", "avatar"], ["#ep-cover", "cover_url", "cover"]]) {
+          const file = $(inputId).files?.[0];
+          if (!file) continue;
+          if (file.size > MAX_IMAGE_BYTES) throw new Error(`The ${label} must be under 10 MB.`);
+          const ext = file.type === "image/png" ? "png" : "jpg";
+          const path = `${S.user.id}/${label}-${Date.now()}.${ext}`;
+          await uploadFile(path, file, null);
+          patch[column] = publicUrl(path);
+        }
+        const { error } = await sb.from("profiles").update(patch).eq("id", S.user.id);
+        if (error) throw new Error(/duplicate|unique/i.test(error.message) ? "That username is taken." : error.message);
+        S.handle = handle;
+        closeSheet();
+        toast("Profile updated");
+        renderProfile(S.user.id);
+      } catch (err) {
+        msg(err.message);
+      }
+    });
   }
 
   // Menu: on your own profile, log out and delete account. On someone else's, block and report.
