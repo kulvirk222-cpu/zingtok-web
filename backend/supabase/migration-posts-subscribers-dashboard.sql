@@ -1,0 +1,9 @@
+-- Posts with title, photo or video, subscribers-only flag; follows, profile visits, shares, view log;
+-- visibility rule; creator dashboard function. Applied to the project.
+-- (Full SQL is applied via the Supabase migration "posts_subscribers_dashboard".)
+-- Summary:
+--   videos: + title, media_type ('video'|'image'), image_url, subscribers_only
+--   follows(follower_id, followed_id, created_at)  -- free subscription
+--   profile_visits, shares, video_views           -- written by the app / increment_view()
+--   policy "videos read visible": subscribers-only posts visible to owner and followers
+--   my_dashboard(p_days): totals and per-day series for the signed-in user

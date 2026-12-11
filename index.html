@@ -100,6 +100,7 @@
   const BUCKET = "videos";
   const MAX_BYTES = 60 * 1024 * 1024;
   const MAX_SECONDS = 60;
+  const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
   const VIDEO_TYPES = ["video/mp4", "video/webm", "video/quicktime"];
 
   const sb = createClient(SUPABASE.url, SUPABASE.anonKey, {
@@ -138,6 +139,7 @@
   const publicUrl = (path) => `${SUPABASE.url}/storage/v1/object/public/${BUCKET}/${encodePath(path)}`;
 
   const ICON = {
+    menuLines: '<svg viewBox="0 0 24 24" class="h-7 w-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
     more: '<svg viewBox="0 0 24 24" class="h-8 w-8" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
     home: '<svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/></svg>',
     search: '<svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
@@ -167,6 +169,10 @@
       hashtags: row.hashtags || [],
       videoUrl: row.src || "",
       thumbUrl: row.thumbnail_url || "",
+      title: row.title || "",
+      mediaType: row.media_type || "video",
+      imageUrl: row.image_url || row.src || "",
+      subscribersOnly: !!row.subscribers_only,
       likeCount: Number(stats?.like_count ?? 0),
       commentCount: Number(stats?.comment_count ?? 0),
       viewCount: Number(row.view_count ?? 0),
@@ -264,38 +270,46 @@
     });
   }
 
-  // Stores the video and its thumbnail in the user's own folder, then saves the row.
-  async function publish(file, caption, onProgress) {
+  // Stores the photo or video in the user's own folder, then saves the post row.
+  async function publish(file, post, onProgress) {
     const uid = S.user.id;
     const id = crypto.randomUUID();
-    const ext = ((file.name.split(".").pop() || "mp4").replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 5)) || "mp4";
-    const videoPath = `${uid}/${id}.${ext}`;
-    const thumbPath = `${uid}/${id}-thumb.jpg`;
+    const isImage = file.type.startsWith("image/");
+    const ext = isImage
+      ? (file.type === "image/png" ? "png" : "jpg")
+      : ((file.name.split(".").pop() || "mp4").replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 5) || "mp4");
+    const mediaPath = `${uid}/${id}.${ext}`;
+    await uploadFile(mediaPath, file, onProgress);
+    const mediaUrl = publicUrl(mediaPath);
 
-    await uploadFile(videoPath, file, onProgress);
-
-    let thumbUrl = "";
-    const thumb = await makeThumbnail(file);
-    if (thumb) {
-      try {
-        await uploadFile(thumbPath, thumb, null);
-        thumbUrl = publicUrl(thumbPath);
-      } catch {
-        thumbUrl = "";
+    let thumbUrl = isImage ? mediaUrl : "";
+    if (!isImage) {
+      const thumb = await makeThumbnail(file);
+      if (thumb) {
+        try {
+          const thumbPath = `${uid}/${id}-thumb.jpg`;
+          await uploadFile(thumbPath, thumb, null);
+          thumbUrl = publicUrl(thumbPath);
+        } catch {
+          thumbUrl = "";
+        }
       }
     }
 
-    const hashtags = parseTags(caption);
     const { error } = await sb.from("videos").insert({
       id,
       owner_id: uid,
       handle: S.handle,
-      caption,
+      title: post.title,
+      caption: post.description,
       sound: "Original sound",
       tone: 0,
-      src: publicUrl(videoPath),
+      media_type: isImage ? "image" : "video",
+      src: mediaUrl,
+      image_url: isImage ? mediaUrl : null,
       thumbnail_url: thumbUrl || null,
-      hashtags,
+      hashtags: parseTags(post.description),
+      subscribers_only: post.subscribersOnly,
     });
     if (error) throw new Error("Saved the file, but not the post: " + error.message);
     return id;
@@ -575,12 +589,17 @@
     const el = document.createElement("section");
     el.className = "slide relative overflow-hidden bg-zinc-900";
     el.dataset.id = v.id;
+    const media = v.mediaType === "image"
+      ? `<img data-role="media" src="${esc(v.imageUrl)}" alt="" loading="lazy" class="absolute inset-0 h-full w-full object-cover" />`
+      : `<video data-role="media" class="absolute inset-0 h-full w-full object-cover" playsinline loop preload="none"
+        poster="${esc(v.thumbUrl)}" data-src="${esc(v.videoUrl)}"></video>`;
     el.innerHTML = `
-      <video data-role="media" class="absolute inset-0 h-full w-full object-cover" playsinline loop preload="none"
-        poster="${esc(v.thumbUrl)}" data-src="${esc(v.videoUrl)}"></video>
+      ${media}
       <div class="pointer-events-none absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/85 to-transparent"></div>
       <div class="absolute bottom-20 left-4 right-20 z-10">
-        <p class="text-base font-bold drop-shadow">@${esc(v.username)}</p>
+        ${v.subscribersOnly ? `<span class="mb-1 inline-block rounded-full bg-zing-violet px-2 py-0.5 text-[11px] font-bold">Subscribers only</span>` : ""}
+        ${v.title ? `<p class="text-base font-bold drop-shadow">${esc(v.title)}</p>` : ""}
+        <p class="text-sm font-semibold drop-shadow">@${esc(v.username)}</p>
         <p class="mt-1 text-sm leading-snug drop-shadow">${esc(v.caption)}</p>
         <p class="mt-1 text-sm font-semibold text-zing-cyan">${v.hashtags.map((h) => "#" + esc(h)).join(" ")}</p>
         <p class="mt-2 flex items-center gap-2 text-xs text-zinc-200">
@@ -692,6 +711,7 @@
     slides.forEach((s, i) => {
       const video = s.querySelector("video");
       s.classList.toggle("is-active", i === index);
+      if (!video) return;
       if (i === index) {
         loadSource(video);
         video.muted = S.mute;
@@ -731,6 +751,7 @@
 
   async function shareVideo(id) {
     const v = S.videos.find((x) => x.id === id);
+    sb.from("shares").insert({ id: crypto.randomUUID(), video_id: id, sharer_id: S.user.id, created_at: Date.now() }).then(() => {}, () => {});
     const url = `${location.origin}${location.pathname}#v=${id}`;
     if (navigator.share) {
       try { await navigator.share({ title: "ZingTok", text: v?.caption || "Watch on ZingTok", url }); return; } catch {}
@@ -829,51 +850,73 @@
   function openUpload() {
     if (!S.user) return toast("Sign in first");
     openSheet(`
-      <div class="flex flex-col gap-3 overflow-y-auto p-4">
+      <div class="flex max-h-[90dvh] flex-col gap-3 overflow-y-auto p-4">
         <div class="flex items-center justify-between">
-          <b class="text-lg">New video</b>
+          <b class="text-lg">New post</b>
           <button data-close class="btn-ghost px-3 py-1">Close</button>
         </div>
         <label class="block cursor-pointer rounded-xl border-2 border-dashed border-zinc-700 p-6 text-center text-sm text-zinc-300">
-          Choose a video from your gallery or camera (MP4, WebM or MOV, up to ${MAX_SECONDS} s and ${MAX_BYTES / 1048576} MB)
-          <input id="v-file" type="file" accept="video/*" class="hidden" />
+          Choose a video (MP4, WebM or MOV, up to ${MAX_SECONDS} s and ${MAX_BYTES / 1048576} MB) or a photo (JPEG or PNG, up to ${MAX_IMAGE_BYTES / 1048576} MB)
+          <input id="v-file" type="file" accept="video/mp4,video/webm,video/quicktime,image/jpeg,image/png" class="hidden" />
         </label>
-        <video id="v-prev" class="hidden aspect-[9/16] max-h-[45dvh] w-full rounded-xl bg-black object-cover" playsinline muted loop controls></video>
-        <textarea id="v-cap" rows="3" maxlength="150" class="input" placeholder="Caption. Add #hashtags"></textarea>
+        <video id="v-prev" class="hidden aspect-[9/16] max-h-[40dvh] w-full rounded-xl bg-black object-cover" playsinline muted loop controls></video>
+        <img id="v-img" alt="" class="hidden aspect-[9/16] max-h-[40dvh] w-full rounded-xl bg-black object-cover" />
+        <label class="text-xs text-zinc-400" for="v-title">Title</label>
+        <input id="v-title" maxlength="100" class="input" placeholder="Give your post a title" />
+        <label class="text-xs text-zinc-400" for="v-cap">Description</label>
+        <textarea id="v-cap" rows="3" maxlength="150" class="input" placeholder="Describe it. Add #hashtags"></textarea>
+        <label class="flex items-center gap-3 rounded-xl bg-zinc-800 p-3 text-sm">
+          <input id="v-subs" type="checkbox" class="h-5 w-5" />
+          <span><b>Subscribers only</b><br><span class="text-zinc-400">Only people who follow you can see this post.</span></span>
+        </label>
         <div class="h-2 overflow-hidden rounded bg-zinc-800"><div id="v-bar" class="h-full w-0 bg-gradient-to-r from-zing-pink to-zing-cyan transition-all"></div></div>
         <p id="v-msg" class="min-h-5 text-sm text-zinc-400"></p>
         <button id="v-post" class="btn-primary" disabled>Post</button>
       </div>`);
 
     let file = null;
+    const msg = (t) => ($("#v-msg").textContent = t);
     $("#v-file").addEventListener("change", async (e) => {
       const chosen = e.target.files?.[0];
       if (!chosen) return;
-      $("#v-msg").textContent = "";
-      if (!VIDEO_TYPES.includes(chosen.type)) return ($("#v-msg").textContent = "Choose an MP4, WebM or MOV video.");
-      if (chosen.size > MAX_BYTES) return ($("#v-msg").textContent = `Video must be under ${MAX_BYTES / 1048576} MB.`);
-      try {
-        const seconds = await readDuration(chosen);
-        if (seconds > MAX_SECONDS) return ($("#v-msg").textContent = `Video must be ${MAX_SECONDS} seconds or shorter.`);
-      } catch (err) {
-        return ($("#v-msg").textContent = err.message);
+      file = null;
+      $("#v-post").disabled = true;
+      msg("");
+      if (chosen.type.startsWith("image/")) {
+        if (chosen.type !== "image/jpeg" && chosen.type !== "image/png") return msg("Choose a JPEG or PNG photo.");
+        if (chosen.size > MAX_IMAGE_BYTES) return msg(`Photo must be under ${MAX_IMAGE_BYTES / 1048576} MB.`);
+        const img = $("#v-img");
+        img.src = URL.createObjectURL(chosen);
+        img.classList.remove("hidden");
+        $("#v-prev").classList.add("hidden");
+      } else {
+        if (!VIDEO_TYPES.includes(chosen.type)) return msg("Choose an MP4, WebM or MOV video.");
+        if (chosen.size > MAX_BYTES) return msg(`Video must be under ${MAX_BYTES / 1048576} MB.`);
+        try {
+          const seconds = await readDuration(chosen);
+          if (seconds > MAX_SECONDS) return msg(`Video must be ${MAX_SECONDS} seconds or shorter.`);
+        } catch (err) {
+          return msg(err.message);
+        }
+        const prev = $("#v-prev");
+        prev.src = URL.createObjectURL(chosen);
+        prev.classList.remove("hidden");
+        $("#v-img").classList.add("hidden");
       }
       file = chosen;
-      const prev = $("#v-prev");
-      prev.src = URL.createObjectURL(chosen);
-      prev.classList.remove("hidden");
       $("#v-post").disabled = false;
     });
 
     $("#v-post").addEventListener("click", async () => {
-      const caption = $("#v-cap").value.trim();
+      const title = $("#v-title").value.trim();
+      const description = $("#v-cap").value.trim();
       if (!file) return;
-      if (!caption) return ($("#v-msg").textContent = "Add a caption (hashtags help people find your video).");
+      if (!title) return msg("Add a title.");
       const btn = $("#v-post");
       btn.disabled = true;
-      $("#v-msg").textContent = "Uploading…";
+      msg("Uploading...");
       try {
-        const id = await publish(file, caption, (p) => {
+        const id = await publish(file, { title, description, subscribersOnly: $("#v-subs").checked }, (p) => {
           $("#v-bar").style.width = `${Math.round(p * 100)}%`;
         });
         closeSheet();
@@ -881,7 +924,7 @@
         S.focusId = id;
         go("home");
       } catch (err) {
-        $("#v-msg").textContent = err.message;
+        msg(err.message);
         btn.disabled = false;
       }
     });
@@ -943,7 +986,12 @@
     v.className = "pb-16 overflow-hidden";
     if (view === "discover") renderDiscover();
     if (view === "activity") renderActivity();
-    if (view === "profile") renderProfile(arg?.ownerId ?? S.user.id);
+    if (view === "profile") {
+      const target = arg?.ownerId ?? S.user.id;
+      if (target !== S.user.id) trackVisit(target);
+      renderProfile(target);
+    }
+    if (view === "dashboard") renderDashboard();
   }
 
   function toggleMute() {
@@ -1033,26 +1081,28 @@
 
   async function renderProfile(ownerId) {
     const own = ownerId === S.user.id;
+    const following = own ? false : await isFollowing(ownerId);
     $("#view").innerHTML = `
       <section class="h-full overflow-y-auto px-4 pb-24 pt-6">
-        <div class="flex flex-col items-center gap-2">
+        <div class="relative flex flex-col items-center gap-2">
+          <button id="pmenu" class="absolute right-0 top-0 p-2" aria-label="Menu">${ICON.menuLines}</button>
           <div id="pav" class="flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-zing-pink to-zing-cyan text-3xl font-extrabold">?</div>
           <h2 id="pname" class="text-lg font-bold"></h2>
-          <p id="pstats" class="text-sm text-zinc-400">Loading…</p>
+          <p id="pstats" class="text-sm text-zinc-400">Loading...</p>
         </div>
         ${own ? `
           <form id="hform" class="mt-5 flex gap-2">
             <input id="hinput" maxlength="25" class="input" value="${esc(S.handle)}" aria-label="Your handle" />
             <button class="btn-primary px-4" type="submit">Save</button>
           </form>
-          <button id="logout" class="btn-ghost mt-3 w-full">Log out</button>
-          <button id="delete" class="btn-danger mt-3 w-full">Delete account</button>` : ""}
-        ${!own ? `<div class="mt-4 flex gap-2">
-          <button id="rep-user" class="btn-ghost flex-1">Report account</button>
-          <button id="blk-user" class="${blocked.has(ownerId) ? "btn-ghost" : "btn-danger"} flex-1">${blocked.has(ownerId) ? "Unblock" : "Block"}</button>
-        </div>` : ""}
+          <button id="open-dash" class="btn-ghost mt-3 w-full">Dashboard</button>` : `
+          <div class="mt-4 flex gap-2">
+            <button id="follow-btn" class="${following ? "btn-ghost" : "btn-primary"} flex-1">${following ? "Following" : "Follow"}</button>
+          </div>`}
         <div id="pgrid" class="mt-6 grid grid-cols-3 gap-1"></div>
       </section>`;
+
+    $("#pmenu").addEventListener("click", () => openProfileMenu(ownerId, own));
 
     if (own) {
       $("#hform").addEventListener("submit", async (e) => {
@@ -1065,17 +1115,51 @@
         toast("Name updated");
         renderProfile(S.user.id);
       });
-      $("#logout").addEventListener("click", () => sb.auth.signOut());
+      $("#open-dash").addEventListener("click", () => go("dashboard"));
+    } else {
+      $("#follow-btn").addEventListener("click", () => toggleFollow(ownerId, following));
+    }
 
+    let vids = [];
+    let followers = 0;
+    try {
+      const [feed, f] = await Promise.all([
+        fetchVideos(ownerId),
+        sb.from("follows").select("follower_id", { count: "exact", head: true }).eq("followed_id", ownerId),
+      ]);
+      vids = feed.videos;
+      followers = f.count ?? 0;
+    } catch (err) {
+      toast("Could not load posts: " + err.message);
+    }
+    if (S.view !== "profile") return;
+
+    const name = own ? S.handle : "@" + (vids[0]?.username || "creator");
+    $("#pname").textContent = name;
+    $("#pav").textContent = name.replace("@", "").charAt(0).toUpperCase() || "?";
+    const likes = vids.reduce((s, v) => s + v.likeCount, 0);
+    const views = vids.reduce((s, v) => s + v.viewCount, 0);
+    $("#pstats").textContent = `${vids.length} posts · ${fmt(followers)} followers · ${fmt(likes)} likes · ${fmt(views)} views`;
+    $("#pgrid").innerHTML = vids.length
+      ? vids.map((v) => tileHtml(v, "▶", v.viewCount)).join("")
+      : `<p class="col-span-3 text-center text-sm text-zinc-500">${own ? "No posts yet. Tap + to post your first one." : "No posts yet."}</p>`;
+  }
+
+  // Menu: on your own profile, log out and delete account. On someone else's, block and report.
+  function openProfileMenu(ownerId, own) {
+    if (own) {
+      openSheet(`
+        <div class="flex flex-col gap-2 p-4">
+          <div class="flex items-center justify-between"><b class="text-lg">Menu</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
+          <button id="m-logout" class="btn-ghost w-full text-left">Log out</button>
+          <button id="m-delete" class="btn-danger w-full text-left">Delete account</button>
+        </div>`);
+      $("#m-logout").addEventListener("click", () => { closeSheet(); sb.auth.signOut(); });
       // Two taps, so a stray tap cannot delete anything.
       let armed = false;
-      $("#delete").addEventListener("click", async (e) => {
+      $("#m-delete").addEventListener("click", async (e) => {
         const btn = e.currentTarget;
-        if (!armed) {
-          armed = true;
-          btn.textContent = "Tap again to delete everything";
-          return;
-        }
+        if (!armed) { armed = true; btn.textContent = "Tap again to delete everything"; return; }
         btn.disabled = true;
         // Files first (the Storage API applies the folder policy), then rows and the auth account.
         const { data: files, error: listErr } = await sb.rpc("my_storage_paths");
@@ -1087,36 +1171,99 @@
         }
         const { error } = await sb.rpc("delete_my_account");
         if (error) { btn.disabled = false; return toast("Could not delete: " + error.message); }
+        closeSheet();
         await sb.auth.signOut();
         toast("Account deleted");
       });
+    } else {
+      const isBlocked = blocked.has(ownerId);
+      openSheet(`
+        <div class="flex flex-col gap-2 p-4">
+          <div class="flex items-center justify-between"><b class="text-lg">Menu</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
+          <button id="m-block" class="${isBlocked ? "btn-ghost" : "btn-danger"} w-full text-left">${isBlocked ? "Unblock" : "Block"} this account</button>
+          <button id="m-report" class="btn-ghost w-full text-left">Report account</button>
+        </div>`);
+      $("#m-block").addEventListener("click", async () => { await toggleBlock(ownerId); closeSheet(); renderProfile(ownerId); });
+      $("#m-report").addEventListener("click", () => openReport("user", ownerId, ownerId, "account"));
     }
+  }
 
-    if (!own) {
-      $("#rep-user").addEventListener("click", () => openReport("user", ownerId, ownerId, "account"));
-      $("#blk-user").addEventListener("click", async () => {
-        await toggleBlock(ownerId);
-        renderProfile(ownerId);
-      });
-    }
+  // Following someone is free: it is how people get access to that creator's subscribers-only posts.
+  async function isFollowing(ownerId) {
+    const { data } = await sb.from("follows").select("followed_id").eq("follower_id", S.user.id).eq("followed_id", ownerId).maybeSingle();
+    return !!data;
+  }
 
-    let vids = [];
-    try {
-      vids = (await fetchVideos(ownerId)).videos;
-    } catch (err) {
-      toast("Could not load posts: " + err.message);
-    }
-    if (S.view !== "profile") return;
+  async function toggleFollow(ownerId, currentlyFollowing) {
+    const req = currentlyFollowing
+      ? sb.from("follows").delete().match({ follower_id: S.user.id, followed_id: ownerId })
+      : sb.from("follows").insert({ follower_id: S.user.id, followed_id: ownerId, created_at: Date.now() });
+    const { error } = await req;
+    if (error && error.code !== "23505") return toast("Could not update: " + error.message);
+    toast(currentlyFollowing ? "Unfollowed" : "Following. You can now see their subscribers-only posts.");
+    renderProfile(ownerId);
+    scheduleRefresh();
+  }
 
-    const name = own ? S.handle : "@" + (vids[0]?.username || "creator");
-    $("#pname").textContent = name;
-    $("#pav").textContent = name.replace("@", "").charAt(0).toUpperCase() || "?";
-    const likes = vids.reduce((s, v) => s + v.likeCount, 0);
-    const views = vids.reduce((s, v) => s + v.viewCount, 0);
-    $("#pstats").textContent = `${vids.length} videos · ${fmt(likes)} likes · ${fmt(views)} views`;
-    $("#pgrid").innerHTML = vids.length
-      ? vids.map((v) => tileHtml(v, "▶", v.viewCount)).join("")
-      : `<p class="col-span-3 text-center text-sm text-zinc-500">${own ? "No videos yet. Tap + to post your first one." : "No videos yet."}</p>`;
+  function trackVisit(ownerId) {
+    sb.from("profile_visits").insert({ id: crypto.randomUUID(), owner_id: ownerId, visitor_id: S.user.id, created_at: Date.now() }).then(() => {}, () => {});
+  }
+
+  // Creator dashboard: totals and a 14-day graph, from the my_dashboard() database function.
+  const SERIES = [["views", "#25F4EE"], ["profile_visits", "#FE2C55"], ["followers", "#7B2FF7"], ["shares", "#FFD60A"]];
+
+  async function renderDashboard() {
+    $("#view").innerHTML = `
+      <section class="h-full overflow-y-auto px-4 pb-24 pt-6">
+        <div class="mb-4 flex items-center justify-between">
+          <h2 class="text-xl font-bold">Dashboard</h2>
+          <button id="dash-back" class="btn-ghost px-3 py-1">Back</button>
+        </div>
+        <p id="dash-msg" class="text-sm text-zinc-400">Loading...</p>
+        <div id="dash-cards" class="mt-3 grid grid-cols-2 gap-3"></div>
+        <div class="mt-6 rounded-xl bg-zinc-900 p-3">
+          <p class="mb-2 text-sm font-bold">Last 14 days</p>
+          <div id="dash-chart"></div>
+          <div id="dash-legend" class="mt-2 flex flex-wrap gap-3 text-xs text-zinc-300"></div>
+        </div>
+      </section>`;
+    $("#dash-back").addEventListener("click", () => go("profile", { ownerId: S.user.id }));
+
+    const { data, error } = await sb.rpc("my_dashboard", { p_days: 14 });
+    if (S.view !== "dashboard") return;
+    if (error) { $("#dash-msg").textContent = "Could not load the dashboard: " + error.message; return; }
+
+    const t = data.totals;
+    const cards = [
+      ["Views", t.views],
+      ["Followers", t.followers],
+      ["Following", t.following],
+      ["Profile visits", t.profile_visits],
+      ["Shares", t.shares],
+    ];
+    $("#dash-cards").innerHTML = cards
+      .map(([label, n]) => `<div class="rounded-xl bg-zinc-900 p-3"><p class="text-xs text-zinc-400">${label}</p><p class="text-2xl font-extrabold">${fmt(n)}</p></div>`)
+      .join("");
+
+    const daily = data.daily || [];
+    const hasData = daily.some((d) => SERIES.some(([k]) => d[k] > 0));
+    $("#dash-msg").textContent = hasData ? "" : "No activity in the last 14 days yet. The graph will fill in as people watch, follow and share.";
+    drawChart(daily);
+  }
+
+  function drawChart(daily) {
+    const W = 320, H = 160, P = 16;
+    const max = Math.max(1, ...daily.flatMap((d) => SERIES.map(([k]) => d[k])));
+    const x = (i) => P + (i * (W - 2 * P)) / Math.max(1, daily.length - 1);
+    const y = (v) => H - P - (v / max) * (H - 2 * P);
+    const lines = SERIES.map(([k, color]) => {
+      const pts = daily.map((d, i) => `${x(i).toFixed(1)},${y(d[k]).toFixed(1)}`).join(" ");
+      return `<polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" points="${pts}"/>`;
+    }).join("");
+    $("#dash-chart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="w-full"><line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="#3f3f46"/>${lines}</svg>`;
+    $("#dash-legend").innerHTML = SERIES
+      .map(([k, color]) => `<span><span style="color:${color}">●</span> ${k.replace("_", " ")}</span>`)
+      .join("");
   }
 
   // ============================ EVENTS ============================
@@ -1143,6 +1290,7 @@
     }
     if (slide && e.target.closest('[data-role="media"]')) {
       const vid = slide.querySelector("video");
+      if (!vid) return;
       vid.paused ? vid.play().catch(() => {}) : vid.pause();
       return;
     }
