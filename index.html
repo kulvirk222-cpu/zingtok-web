@@ -582,6 +582,100 @@
     });
   }
 
+  // ============================ STORY EDITOR (step 3) ============================
+  // Music, Aa, stickers, filters, crop and voice are shown as tools; their effects come later.
+  function openStoryEditor() {
+    if (!S.user) return toast("Sign in first");
+    const tools = ["Aa", "Sticker", "Filter", "Crop", "Voice"];
+    const looks = ["Original", "Soft", "Warm", "Cool"];
+    openSheet(`
+      <div class="flex h-[88dvh] flex-col bg-gradient-to-b from-pink-200 via-violet-100 to-sky-200">
+        <div class="relative flex-1 overflow-hidden">
+          <div class="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-full bg-white/85 px-3 py-1 text-sm font-semibold">
+            <span>♫ Add music</span><button id="se-music-x" class="text-zinc-500" aria-label="Remove music">×</button>
+          </div>
+          <button id="se-gear" class="absolute right-3 top-3 z-10 rounded-full bg-white/85 px-3 py-1 text-sm" aria-label="Story settings">⚙</button>
+          <div class="absolute right-3 top-16 z-10 flex flex-col gap-2">
+            ${tools.map((t) => `<button class="se-tool rounded-full bg-white/85 px-3 py-2 text-sm font-bold text-zinc-700">${t}</button>`).join("")}
+          </div>
+          <label id="se-drop" class="absolute inset-0 flex cursor-pointer items-center justify-center p-8 text-center text-zinc-700">Tap to choose a photo or video</label>
+          <input id="se-file" type="file" accept="video/mp4,video/webm,video/quicktime,image/jpeg,image/png" class="hidden" />
+          <img id="se-img" alt="" class="hidden absolute inset-0 h-full w-full object-cover" />
+          <video id="se-vid" class="hidden absolute inset-0 h-full w-full object-cover" playsinline muted loop></video>
+        </div>
+        <div class="flex gap-2 overflow-x-auto p-3">
+          ${looks.map((l, i) => `<button class="se-look shrink-0 rounded-full bg-white px-3 py-1 text-sm ${i === 0 ? "font-bold text-zing-pink" : "text-zinc-600"}">${l}</button>`).join("")}
+        </div>
+        <div class="flex gap-2 p-3">
+          <button id="se-yours" class="btn-ghost flex-1 bg-white" disabled>Your Story</button>
+          <button id="se-next" class="btn-primary flex-1" disabled>Next</button>
+        </div>
+        <p id="se-msg" class="px-3 pb-3 text-sm text-zinc-700"></p>
+      </div>`);
+
+    const msg = (t) => ($("#se-msg").textContent = t);
+    document.querySelectorAll(".se-tool, #se-gear").forEach((b) =>
+      b.addEventListener("click", () => toast("This tool is coming in a later update.")));
+    $("#se-music-x").addEventListener("click", () => toast("Music needs a licensed song library. Coming later."));
+    document.querySelectorAll(".se-look").forEach((b) =>
+      b.addEventListener("click", () => {
+        document.querySelectorAll(".se-look").forEach((x) => { x.classList.toggle("font-bold", x === b); x.classList.toggle("text-zing-pink", x === b); x.classList.toggle("text-zinc-600", x !== b); });
+        toast("Looks are saved with the story later.");
+      }));
+
+    let file = null;
+    $("#se-drop").addEventListener("click", () => $("#se-file").click());
+    $("#se-file").addEventListener("change", async (e) => {
+      const chosen = e.target.files?.[0];
+      if (!chosen) return;
+      file = null;
+      $("#se-yours").disabled = true;
+      $("#se-next").disabled = true;
+      msg("");
+      if (chosen.type.startsWith("image/")) {
+        if (chosen.type !== "image/jpeg" && chosen.type !== "image/png") return msg("Choose a JPEG or PNG photo.");
+        if (chosen.size > MAX_IMAGE_BYTES) return msg(`Photo must be under ${MAX_IMAGE_BYTES / 1048576} MB.`);
+        $("#se-img").src = URL.createObjectURL(chosen);
+        $("#se-img").classList.remove("hidden");
+        $("#se-vid").classList.add("hidden");
+      } else {
+        if (!VIDEO_TYPES.includes(chosen.type)) return msg("Choose an MP4, WebM or MOV video.");
+        if (chosen.size > MAX_BYTES) return msg(`Video must be under ${MAX_BYTES / 1048576} MB.`);
+        try {
+          const seconds = await readDuration(chosen);
+          if (seconds > MAX_SECONDS) return msg(`Video must be ${MAX_SECONDS} seconds or shorter.`);
+        } catch (err) { return msg(err.message); }
+        $("#se-vid").src = URL.createObjectURL(chosen);
+        $("#se-vid").classList.remove("hidden");
+        $("#se-img").classList.add("hidden");
+      }
+      $("#se-drop").classList.add("hidden");
+      file = chosen;
+      $("#se-yours").disabled = false;
+      $("#se-next").disabled = false;
+    });
+
+    const shareStory = async (btn) => {
+      if (!file) return;
+      $("#se-yours").disabled = true;
+      $("#se-next").disabled = true;
+      msg("Uploading...");
+      try {
+        await publish(file, { title: "", description: "", subscribersOnly: false, private: false, story: true }, (p) => msg(`Uploading... ${Math.round(p * 100)}%`));
+        closeSheet();
+        toast("Story posted for 24 hours");
+        S.profileTab = "story";
+        go("profile", { ownerId: S.user.id });
+      } catch (err) {
+        msg(err.message);
+        $("#se-yours").disabled = false;
+        $("#se-next").disabled = false;
+      }
+    };
+    $("#se-yours").addEventListener("click", () => shareStory("yours"));
+    $("#se-next").addEventListener("click", () => shareStory("next"));
+  }
+
   // ============================ REALTIME ============================
   let refreshTimer = null;
   const scheduleRefresh = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshFeed, 400); };
@@ -881,6 +975,7 @@
   // ============================ UPLOAD ============================
   function openUpload(story = false) {
     if (!S.user) return toast("Sign in first");
+    if (story) return openStoryEditor();
     openSheet(`
       <div class="flex max-h-[90dvh] flex-col gap-3 overflow-y-auto p-4">
         <div class="flex items-center justify-between">
@@ -1035,8 +1130,8 @@
     S.activeId = null;
     document.querySelectorAll("#view video").forEach((vid) => vid.pause());
     v.className = "pb-16 overflow-hidden";
-    if (view === "friends") renderDiscover();
-    if (view === "inbox") renderActivity();
+    if (view === "friends") renderFriends();
+    if (view === "inbox") renderInbox();
     if (view === "profile") {
       const target = arg?.ownerId ?? S.user.id;
       if (target !== S.user.id) trackVisit(target);
@@ -1060,34 +1155,143 @@
       </button>`;
   }
 
-  function renderDiscover() {
+  // Follow state for the signed-in user: who I follow, and who follows me.
+  async function relationSets() {
+    const [a, b] = await Promise.all([
+      sb.from("follows").select("followed_id").eq("follower_id", S.user.id).limit(1000),
+      sb.from("follows").select("follower_id").eq("followed_id", S.user.id).limit(1000),
+    ]);
+    return {
+      following: new Set((a.data || []).map((r) => r.followed_id)),
+      followers: new Set((b.data || []).map((r) => r.follower_id)),
+    };
+  }
+
+  // Follow or unfollow without re-rendering a whole page (used by lists).
+  async function setFollow(targetId, on) {
+    const req = on
+      ? sb.from("follows").delete().match({ follower_id: S.user.id, followed_id: targetId })
+      : sb.from("follows").insert({ follower_id: S.user.id, followed_id: targetId, created_at: Date.now() });
+    const { error } = await req;
+    if (error && error.code !== "23505") { toast("Could not update: " + error.message); return false; }
+    return true;
+  }
+
+  function followLabel(targetId, rel) {
+    if (rel.following.has(targetId)) return { text: "Following", cls: "btn-ghost" };
+    if (rel.followers.has(targetId)) return { text: "Follow back", cls: "btn-primary" };
+    return { text: "Follow", cls: "btn-primary" };
+  }
+
+  function personRow(p, rel) {
+    const f = followLabel(p.id, rel);
+    const initial = (p.handle || "?").replace("@", "").charAt(0).toUpperCase();
+    return `<li class="flex items-center gap-3 rounded-xl bg-white p-3">
+      <button data-person="${esc(p.id)}" class="flex flex-1 items-center gap-3 text-left">
+        <span class="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-zing-pink to-zing-cyan font-bold text-white">${p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" class="h-full w-full object-cover" />` : esc(initial)}</span>
+        <span class="font-semibold">${esc(p.handle)}</span>
+      </button>
+      <button data-follow="${esc(p.id)}" data-on="${rel.following.has(p.id) ? 1 : 0}" class="${f.cls} px-3 py-1 text-sm">${f.text}</button>
+    </li>`;
+  }
+
+  // Wires the person rows: opening a profile, and follow / unfollow in place.
+  function wirePeople(container, rerender) {
+    container.querySelectorAll("[data-person]").forEach((b) =>
+      b.addEventListener("click", () => go("profile", { ownerId: b.dataset.person })));
+    container.querySelectorAll("[data-follow]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        const on = b.dataset.on === "1";
+        if (await setFollow(b.dataset.follow, on)) { toast(on ? "Unfollowed" : "Following"); scheduleRefresh(); rerender(); }
+      }));
+  }
+
+  // Inbox (step 4): your story, notifications, profile views (30 days) and suggested accounts.
+  async function renderInbox() {
+    const initial = (S.handle || "?").replace("@", "").charAt(0).toUpperCase();
+    $("#view").innerHTML = `
+      <section class="h-full space-y-5 overflow-y-auto px-4 pb-24 pt-6">
+        <h2 class="text-xl font-bold">Inbox</h2>
+        <button id="inbox-story" class="flex w-full items-center gap-3 rounded-xl bg-white p-3 text-left">
+          <span class="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-zing-pink to-zing-cyan font-bold text-white">${esc(initial)}<span class="absolute -bottom-1 -right-1 rounded-full bg-zing-pink px-1.5 text-xs text-white">+</span></span>
+          <span><span class="block font-bold">Your Story</span><span class="text-sm text-zinc-500">Share a moment for 24 hours</span></span>
+        </button>
+        <div>
+          <p class="mb-2 text-sm font-bold">Notifications</p>
+          <ul id="act" class="space-y-3"></ul>
+          <p id="actmsg" class="text-sm text-zinc-500"></p>
+        </div>
+        <div>
+          <p class="mb-1 text-sm font-bold">Profile views (past 30 days)</p>
+          <p class="mb-2 text-xs text-zinc-500">People who viewed your profile in the past 30 days will appear here. Only you can see this.</p>
+          <ul id="views" class="space-y-2"></ul>
+        </div>
+        <div>
+          <p class="mb-2 text-sm font-bold">Suggested accounts</p>
+          <ul id="suggest" class="space-y-2"></ul>
+        </div>
+      </section>`;
+    $("#inbox-story").addEventListener("click", () => openUpload(true));
+
+    renderActivityInto();
+    const rel = await relationSets();
+
+    const { data: viewers, error } = await sb.rpc("profile_viewers", { p_days: 30 });
+    if (S.view !== "inbox") return;
+    const viewList = error ? [] : viewers;
+    $("#views").innerHTML = viewList.length
+      ? viewList.map((v) => personRow({ id: v.visitor_id, handle: v.handle || "@creator", avatar_url: v.avatar_url }, rel)).join("")
+      : `<li class="text-sm text-zinc-500">No profile views in the last 30 days yet.</li>`;
+    wirePeople($("#views"), renderInbox);
+
+    const { data: people } = await sb.from("profiles").select("id, handle, avatar_url").limit(60);
+    if (S.view !== "inbox") return;
+    const suggested = (people || []).filter((p) => p.id !== S.user.id && !rel.following.has(p.id) && !blocked.has(p.id)).slice(0, 8);
+    $("#suggest").innerHTML = suggested.length
+      ? suggested.map((p) => personRow(p, rel)).join("")
+      : `<li class="text-sm text-zinc-500">No suggestions right now.</li>`;
+    wirePeople($("#suggest"), renderInbox);
+  }
+
+  // Find people (step 4): search, suggestions, and invite.
+  async function renderFriends() {
     $("#view").innerHTML = `
       <section class="h-full space-y-4 overflow-y-auto px-4 pb-24 pt-6">
-        <h2 class="text-xl font-bold">Discover</h2>
-        <input id="q" type="search" placeholder="Search captions, #hashtags or creators" class="input" />
-        <div id="tags" class="flex flex-wrap gap-2"></div>
-        <p id="qstat" class="text-sm text-zinc-400"></p>
-        <div id="grid" class="grid grid-cols-3 gap-1"></div>
+        <h2 class="text-xl font-bold">Find people</h2>
+        <input id="fp-q" type="search" placeholder="Search by name or username" class="input" />
+        <div class="grid grid-cols-3 gap-2 text-center text-xs">
+          <button id="fp-qr" class="btn-ghost py-2">Use QR code</button>
+          <button id="fp-invite" class="btn-ghost py-2">Invite friends</button>
+          <button id="fp-contacts" class="btn-ghost py-2">Contacts</button>
+        </div>
+        <p class="text-xs text-zinc-500">QR, contacts and Facebook need extra permissions. They come in a later update.</p>
+        <p id="fp-stat" class="text-sm font-bold">Suggested accounts</p>
+        <ul id="fp-list" class="space-y-2"></ul>
       </section>`;
-
-    const counts = new Map();
-    S.videos.forEach((v) => v.hashtags.forEach((t) => counts.set(t, (counts.get(t) || 0) + 1)));
-    const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
-    $("#tags").innerHTML = top.map(([t]) => `<button data-tag="${esc(t)}" class="chip">#${esc(t)}</button>`).join("");
-    $("#tags").addEventListener("click", (e) => {
-      const b = e.target.closest("[data-tag]");
-      if (b) { $("#q").value = "#" + b.dataset.tag; draw(); }
+    $("#fp-qr").addEventListener("click", () => toast("QR code sign-in comes later."));
+    $("#fp-contacts").addEventListener("click", () => toast("Contacts access comes later."));
+    $("#fp-invite").addEventListener("click", async () => {
+      const url = `${location.origin}${location.pathname}`;
+      try { await navigator.clipboard.writeText(url); toast("Invite link copied"); } catch { toast(url); }
     });
 
-    const draw = () => {
-      const q = $("#q").value.trim().toLowerCase().replace(/^#/, "");
-      const list = S.videos
-        .filter((v) => !q || v.caption.toLowerCase().includes(q) || v.username.toLowerCase().includes(q) || v.hashtags.some((h) => h.includes(q)))
-        .sort((a, b) => b.likeCount - a.likeCount);
-      $("#grid").innerHTML = list.map((v) => tileHtml(v)).join("");
-      $("#qstat").textContent = list.length ? (q ? `${list.length} results` : "Trending") : "No matches";
+    let rel = await relationSets();
+    const draw = async () => {
+      const q = $("#fp-q").value.trim().replace(/^@/, "");
+      let list;
+      if (q) {
+        const { data } = await sb.from("profiles").select("id, handle, avatar_url").ilike("handle", "%" + q + "%").limit(30);
+        list = (data || []).filter((p) => p.id !== S.user.id && !blocked.has(p.id));
+        $("#fp-stat").textContent = list.length ? "Results" : "No accounts match";
+      } else {
+        const { data } = await sb.from("profiles").select("id, handle, avatar_url").limit(60);
+        list = (data || []).filter((p) => p.id !== S.user.id && !rel.following.has(p.id) && !blocked.has(p.id)).slice(0, 12);
+        $("#fp-stat").textContent = "Suggested accounts";
+      }
+      $("#fp-list").innerHTML = list.length ? list.map((p) => personRow(p, rel)).join("") : "";
+      wirePeople($("#fp-list"), async () => { rel = await relationSets(); draw(); });
     };
-    $("#q").addEventListener("input", draw);
+    $("#fp-q").addEventListener("input", draw);
     draw();
   }
 
@@ -1105,24 +1309,20 @@
     ].sort((a, b) => b.t - a.t).slice(0, 60);
   }
 
-  function renderActivity() {
-    $("#view").innerHTML = `
-      <section class="h-full overflow-y-auto px-4 pb-24 pt-6">
-        <h2 class="mb-4 text-xl font-bold">Activity</h2>
-        <ul id="act" class="space-y-3"></ul>
-        <p id="actmsg" class="text-sm text-zinc-500"></p>
-      </section>`;
+  // Notifications list: comments and likes on your videos, live.
+  function renderActivityInto() {
     const uid = S.user.id;
     const paint = async () => {
       try {
         const items = await loadActivity(uid);
-        $("#act").innerHTML = items.map((i) => `<li class="rounded-xl bg-zinc-900 p-3 text-sm">${i.html}</li>`).join("");
-        $("#actmsg").textContent = items.length ? "" : "No activity yet. Share your videos to get likes and comments.";
+        $("#act").innerHTML = items.map((i) => `<li class="rounded-xl bg-white p-3 text-sm">${i.html}</li>`).join("");
+        $("#actmsg").textContent = items.length ? "" : "No notifications yet. Share your videos to get likes and comments.";
       } catch (err) {
-        $("#actmsg").textContent = "Could not load activity: " + err.message;
+        $("#actmsg").textContent = "Could not load notifications: " + err.message;
       }
     };
     paint();
+    stopActivity();
     S.activityChannel = sb
       .channel("zt-activity")
       .on("postgres_changes", { event: "*", schema: "public", table: "comments" }, paint)
@@ -1198,7 +1398,7 @@
         <div id="pgrid" class="grid grid-cols-3 gap-1 px-1 pb-4"></div>
       </section>`;
 
-    $("#pmenu").addEventListener("click", () => openProfileMenu(ownerId, own));
+    $("#pmenu").addEventListener("click", () => (own ? openSettings() : openProfileMenu(ownerId, false)));
     $("#psearch").addEventListener("click", () => go("friends"));
     document.querySelectorAll("[data-ptab]").forEach((b) =>
       b.addEventListener("click", () => { S.profileTab = b.dataset.ptab; paintProfileGrid(); }),
@@ -1381,47 +1581,169 @@
     });
   }
 
-  // Menu: on your own profile, log out and delete account. On someone else's, block and report.
-  function openProfileMenu(ownerId, own) {
-    if (own) {
-      openSheet(`
-        <div class="flex flex-col gap-2 p-4">
-          <div class="flex items-center justify-between"><b class="text-lg">Menu</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
-          <button id="m-logout" class="btn-ghost w-full text-left">Log out</button>
-          <button id="m-delete" class="btn-danger w-full text-left">Delete account</button>
+  // Menu for someone else's profile: block and report.
+  function openProfileMenu(ownerId) {
+    const isBlocked = blocked.has(ownerId);
+    openSheet(`
+      <div class="flex flex-col gap-2 p-4">
+        <div class="flex items-center justify-between"><b class="text-lg">Menu</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
+        <button id="m-block" class="${isBlocked ? "btn-ghost" : "btn-danger"} w-full text-left">${isBlocked ? "Unblock" : "Block"} this account</button>
+        <button id="m-report" class="btn-ghost w-full text-left">Report account</button>
+      </div>`);
+    $("#m-block").addEventListener("click", async () => { await toggleBlock(ownerId); closeSheet(); renderProfile(ownerId); });
+    $("#m-report").addEventListener("click", () => openReport("user", ownerId, ownerId, "account"));
+  }
+
+  // Settings and privacy (step 5). Items that need a later feature say so.
+  const soon = () => toast("Coming in a later update.");
+  function settingsGroups() {
+    return [
+      ["Account & privacy", [
+        ["My account", () => settingsPage("account")],
+        ["Private account", () => settingsPage("privacy")],
+        ["Blocked accounts", () => settingsPage("blocked")],
+        ["Following list", () => { closeSheet(); openFollowList(S.user.id, "following"); }],
+        ["Saved", () => { closeSheet(); S.profileTab = "saved"; go("profile", { ownerId: S.user.id }); }],
+        ["Liked videos", () => { closeSheet(); S.profileTab = "liked"; go("profile", { ownerId: S.user.id }); }],
+      ]],
+      ["Interactions", [["Comments", soon], ["Mentions", soon], ["Direct messages", soon], ["Reuse of content", soon]]],
+      ["Content & display", [["Inbox & messaging", soon], ["Activity center", soon], ["Audience control", soon], ["Ads", soon], ["Playback", soon], ["Display (light theme is on)", soon], ["Language", soon], ["Accessibility", soon], ["Contacts and location", soon]]],
+      ["Cache & cellular", [["Offline videos", soon], ["Free up space", soon], ["Data Saver", soon], ["Wallpaper", soon]]],
+      ["Creator", [["Dashboard", () => { closeSheet(); go("dashboard"); }], ["Monetize", () => settingsPage("monetize")], ["Earning", () => settingsPage("monetize")], ["Subscriptions", () => settingsPage("monetize")]]],
+      ["Support & about", [["Help Center", () => settingsPage("about")], ["Safety Center", () => settingsPage("about")], ["Privacy Center", () => settingsPage("about")], ["Terms and policies", () => settingsPage("about")]]],
+      ["Login", [["Switch account", () => { closeSheet(); sb.auth.signOut(); }], ["Log out", () => { closeSheet(); sb.auth.signOut(); }], ["Delete account", () => settingsPage("delete")]]],
+    ];
+  }
+
+  function openSettings() {
+    const groups = settingsGroups();
+    openSheet(`
+      <div class="flex max-h-[90dvh] flex-col gap-4 overflow-y-auto p-4">
+        <div class="flex items-center justify-between"><b class="text-lg">Settings and privacy</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
+        ${groups.map(([title, items], gi) => `
+          <div>
+            <p class="mb-1 px-1 text-xs font-bold uppercase tracking-wide text-zing-violet">${title}</p>
+            <div class="divide-y divide-pink-100 overflow-hidden rounded-xl bg-white">
+              ${items.map(([label], ii) => `<button data-set="${gi}-${ii}" class="flex w-full items-center justify-between px-4 py-3 text-left text-sm">${label}<span class="text-zinc-400">›</span></button>`).join("")}
+            </div>
+          </div>`).join("")}
+      </div>`);
+    $("#sheet-panel").querySelectorAll("[data-set]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const [gi, ii] = b.dataset.set.split("-").map(Number);
+        groups[gi][1][ii][1]();
+      }));
+  }
+
+  // One settings page inside the sheet, with Back.
+  async function settingsPage(name) {
+    const back = `<button id="sp-back" class="btn-ghost px-3 py-1">‹ Back</button>`;
+    const shell = (title, body) => openSheet(`
+      <div class="flex max-h-[90dvh] flex-col gap-4 overflow-y-auto p-4">
+        <div class="flex items-center justify-between">${back}<b class="text-lg">${title}</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
+        ${body}
+      </div>`);
+    const wireBack = () => $("#sp-back").addEventListener("click", openSettings);
+
+    if (name === "account") {
+      const { data } = await sb.auth.getUser();
+      shell("My account", `
+        <div class="rounded-xl bg-white p-4 text-sm"><p class="text-zinc-500">Email</p><p class="font-semibold">${esc(data?.user?.email || "")}</p></div>
+        <p class="text-sm font-bold">Change password</p>
+        <input id="sp-pass" type="password" placeholder="New password (6+ characters)" autocomplete="new-password" class="input" />
+        <button id="sp-pass-save" class="btn-primary">Update password</button>
+        <p class="text-xs text-zinc-500">To reset a forgotten password, log out and use "Forgot password" (coming next).</p>
+        <p id="sp-msg" class="min-h-5 text-sm text-zinc-500"></p>`);
+      wireBack();
+      $("#sp-pass-save").addEventListener("click", async () => {
+        const pw = $("#sp-pass").value;
+        if (pw.length < 6) return ($("#sp-msg").textContent = "Password must be at least 6 characters.");
+        const { error } = await sb.auth.updateUser({ password: pw });
+        $("#sp-msg").textContent = error ? error.message : "Password updated.";
+      });
+    }
+
+    if (name === "privacy") {
+      const { data } = await sb.from("profiles").select("is_private").eq("id", S.user.id).maybeSingle();
+      const priv = !!data?.is_private;
+      shell("Private account", `
+        <div class="rounded-xl bg-white p-4 text-sm">
+          <p class="font-bold">${priv ? "Your account is private" : "Your account is public"}</p>
+          <p class="mt-1 text-zinc-500">${priv ? "Only people who follow you can see your posts." : "Anyone can see your posts."}</p>
+        </div>
+        <button id="sp-priv" class="${priv ? "btn-ghost" : "btn-primary"}">${priv ? "Make account public" : "Make account private"}</button>`);
+      wireBack();
+      $("#sp-priv").addEventListener("click", async () => {
+        const { error } = await sb.from("profiles").update({ is_private: !priv }).eq("id", S.user.id);
+        if (error) return toast(error.message);
+        toast(priv ? "Account is public" : "Account is private");
+        settingsPage("privacy");
+      });
+    }
+
+    if (name === "blocked") {
+      const ids = [...blocked];
+      let people = [];
+      if (ids.length) {
+        const { data } = await sb.from("profiles").select("id, handle").in("id", ids);
+        people = data || [];
+      }
+      shell("Blocked accounts", people.length
+        ? people.map((p) => `<div class="flex items-center justify-between rounded-xl bg-white p-3 text-sm"><span class="font-semibold">${esc(p.handle)}</span><button data-unblock="${esc(p.id)}" class="btn-ghost px-3 py-1">Unblock</button></div>`).join("")
+        : `<p class="text-sm text-zinc-500">You have not blocked anyone.</p>`);
+      wireBack();
+      $("#view") && document.querySelectorAll("[data-unblock]").forEach((b) =>
+        b.addEventListener("click", async () => { await toggleBlock(b.dataset.unblock); settingsPage("blocked"); }));
+    }
+
+    if (name === "monetize") {
+      shell("Monetize", `
+        <div class="rounded-xl bg-white p-4 text-sm">
+          <p class="font-bold">Earning is not set up yet</p>
+          <p class="mt-2 text-zinc-500">Payments need a payment provider (Stripe), a bank account and tax details. Subscriptions, live gifts and earnings will switch on once those are connected.</p>
         </div>`);
-      $("#m-logout").addEventListener("click", () => { closeSheet(); sb.auth.signOut(); });
-      // Two taps, so a stray tap cannot delete anything.
+      wireBack();
+    }
+
+    if (name === "about") {
+      shell("Help and policies", `
+        <div class="space-y-3 rounded-xl bg-white p-4 text-sm text-zinc-600">
+          <p>Help Center, Safety Center, Privacy Center and Terms are being written. The privacy policy draft is in the project's docs folder.</p>
+          <p>To report a problem, use the Report option on any post or profile.</p>
+        </div>`);
+      wireBack();
+    }
+
+    if (name === "delete") {
+      shell("Delete account", `
+        <p class="text-sm text-zinc-600">This deletes your videos, photos, comments and account. It cannot be undone.</p>
+        <button id="sp-delete" class="btn-danger">Delete my account</button>
+        <p id="sp-msg" class="min-h-5 text-sm text-zinc-500"></p>`);
+      wireBack();
       let armed = false;
-      $("#m-delete").addEventListener("click", async (e) => {
+      $("#sp-delete").addEventListener("click", async (e) => {
         const btn = e.currentTarget;
         if (!armed) { armed = true; btn.textContent = "Tap again to delete everything"; return; }
-        btn.disabled = true;
-        // Files first (the Storage API applies the folder policy), then rows and the auth account.
-        const { data: files, error: listErr } = await sb.rpc("my_storage_paths");
-        if (listErr) { btn.disabled = false; return toast("Could not delete: " + listErr.message); }
-        const paths = (files || []).map((f) => f.name);
-        if (paths.length) {
-          const { error: rmErr } = await sb.storage.from(BUCKET).remove(paths);
-          if (rmErr) { btn.disabled = false; return toast("Could not delete files: " + rmErr.message); }
-        }
-        const { error } = await sb.rpc("delete_my_account");
-        if (error) { btn.disabled = false; return toast("Could not delete: " + error.message); }
-        closeSheet();
-        await sb.auth.signOut();
-        toast("Account deleted");
+        await deleteAccount(btn);
       });
-    } else {
-      const isBlocked = blocked.has(ownerId);
-      openSheet(`
-        <div class="flex flex-col gap-2 p-4">
-          <div class="flex items-center justify-between"><b class="text-lg">Menu</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
-          <button id="m-block" class="${isBlocked ? "btn-ghost" : "btn-danger"} w-full text-left">${isBlocked ? "Unblock" : "Block"} this account</button>
-          <button id="m-report" class="btn-ghost w-full text-left">Report account</button>
-        </div>`);
-      $("#m-block").addEventListener("click", async () => { await toggleBlock(ownerId); closeSheet(); renderProfile(ownerId); });
-      $("#m-report").addEventListener("click", () => openReport("user", ownerId, ownerId, "account"));
     }
+  }
+
+  // Two taps (see settingsPage "delete"): files first, then rows and the auth account.
+  async function deleteAccount(btn) {
+    btn.disabled = true;
+    const { data: files, error: listErr } = await sb.rpc("my_storage_paths");
+    if (listErr) { btn.disabled = false; return toast("Could not delete: " + listErr.message); }
+    const paths = (files || []).map((f) => f.name);
+    if (paths.length) {
+      const { error: rmErr } = await sb.storage.from(BUCKET).remove(paths);
+      if (rmErr) { btn.disabled = false; return toast("Could not delete files: " + rmErr.message); }
+    }
+    const { error } = await sb.rpc("delete_my_account");
+    if (error) { btn.disabled = false; return toast("Could not delete: " + error.message); }
+    closeSheet();
+    await sb.auth.signOut();
+    toast("Account deleted");
   }
 
   // Following someone is free: it is how people get access to that creator's subscribers-only posts.
