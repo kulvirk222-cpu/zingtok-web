@@ -12,7 +12,7 @@
     };
   </script>
   <style>
-    html, body { height: 100%; margin: 0; overflow: hidden; background: #000; }
+    html, body { height: 100%; margin: 0; overflow: hidden; background: #fdf2f8; }
     .slide { height: 100dvh; scroll-snap-align: start; scroll-snap-stop: always; }
     #view { position: absolute; inset: 0; overflow: hidden; }
     .feed { height: 100dvh; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; }
@@ -30,15 +30,28 @@
     @keyframes spin { to { transform: rotate(360deg); } }
     .nav-btn { color: #a1a1aa; font-size: 11px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
     .nav-btn[aria-current="page"] { color: #fff; }
-    .plus-btn { width: 48px; height: 32px; border-radius: 10px; background: #fff; color: #000; font-weight: 900; font-size: 22px; line-height: 32px; text-align: center; box-shadow: -4px 0 #25F4EE, 4px 0 #FE2C55; }
+    .light-screen { background: linear-gradient(180deg, #fdf2f8, #eef6ff); color: #2d2540; }
+    .light-screen .bg-zinc-900, .light-screen .bg-zinc-800 { background: #ffffff !important; box-shadow: 0 1px 8px rgba(140, 90, 170, .12); }
+    .light-screen .text-zinc-100, .light-screen .text-zinc-200, .light-screen .text-zinc-300,
+    .light-screen .text-zinc-400, .light-screen .text-zinc-500 { color: #6b5f80 !important; }
+    .light-screen .text-white { color: #2d2540 !important; }
+    .light-screen .input { background: #ffffff; border-color: #e9d5ff; color: #2d2540; }
+    .light-screen .btn-ghost { background: #ffffff; color: #2d2540; border-color: #e9d5ff; }
+    .light-screen .border-zinc-800, .light-screen .border-zinc-700 { border-color: #f0e0f5 !important; }
+    .light-screen .chip { background: #ffffff; }
+    .light-screen .nav-btn { color: #6b5f80; }
+    .light-screen .nav-btn[aria-current="page"] { color: #FE2C55; }
+    .light-screen .slide { background: #1f1a2e !important; color: #ffffff !important; }
+    .light-screen .slide .text-zinc-200, .light-screen .slide .text-zinc-100 { color: #ffffff !important; }
+    .plus-btn { width: 48px; height: 32px; border-radius: 10px; background: #1f1a2e; color: #fff; font-weight: 900; font-size: 22px; line-height: 32px; text-align: center; box-shadow: -4px 0 #25F4EE, 4px 0 #FE2C55; }
   </style>
 </head>
-<body class="bg-black text-white" style="font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;">
+<body class="bg-pink-50 text-zinc-800" style="font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;">
 
-<div id="app" class="relative mx-auto h-[100dvh] w-full max-w-md overflow-hidden bg-black">
+<div id="app" class="relative mx-auto h-[100dvh] w-full max-w-md overflow-hidden bg-pink-50">
 
   <!-- Sign in -->
-  <section id="auth" class="hidden absolute inset-0 z-50 flex-col justify-center gap-4 overflow-y-auto bg-gradient-to-b from-zing-pink/30 via-black to-black p-6">
+  <section id="auth" class="hidden absolute inset-0 z-50 flex-col justify-center gap-4 overflow-y-auto bg-gradient-to-b from-zing-pink/20 via-white to-pink-50 p-6">
     <h1 class="text-4xl font-extrabold tracking-tight">ZingTok</h1>
     <p class="text-sm text-zinc-300">Short videos with live likes and comments.</p>
 
@@ -78,7 +91,7 @@
   <main id="view"></main>
 
   <!-- Bottom navigation -->
-  <nav id="nav" class="hidden absolute inset-x-0 bottom-0 z-40 grid h-16 grid-cols-5 items-center border-t border-zinc-800 bg-black/95 backdrop-blur"></nav>
+  <nav id="nav" class="hidden absolute inset-x-0 bottom-0 z-40 grid h-16 grid-cols-5 items-center border-t border-pink-100 bg-white/95 backdrop-blur"></nav>
 
   <!-- Sheet: comments and upload -->
   <div id="sheet" class="hidden absolute inset-0 z-[45]">
@@ -139,6 +152,7 @@
   const publicUrl = (path) => `${SUPABASE.url}/storage/v1/object/public/${BUCKET}/${encodePath(path)}`;
 
   const ICON = {
+    friends: '<svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.3-5 6.5-5s5.7 1.5 6.5 5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.6c2.5.2 4.2 1.6 5 4.4"/></svg>',
     camera: '<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 7h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
     menuLines: '<svg viewBox="0 0 24 24" class="h-7 w-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
     more: '<svg viewBox="0 0 24 24" class="h-8 w-8" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
@@ -934,6 +948,21 @@
   }
 
   // ============================ SCREENS ============================
+  // The + button: Story, Video, or Live. Live is built in a later step.
+  function openPlusMenu() {
+    if (!S.user) return toast("Sign in first");
+    openSheet(`
+      <div class="flex flex-col gap-2 p-4">
+        <div class="flex items-center justify-between"><b class="text-lg">Create</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
+        <button id="pm-story" class="btn-ghost w-full text-left">Story (shows for 24 hours)</button>
+        <button id="pm-video" class="btn-ghost w-full text-left">Video or photo post</button>
+        <button id="pm-live" class="btn-ghost w-full text-left">Live (coming in a later step)</button>
+      </div>`);
+    $("#pm-story").addEventListener("click", () => openUpload(true));
+    $("#pm-video").addEventListener("click", () => openUpload(false));
+    $("#pm-live").addEventListener("click", () => toast("Live streaming is the last step."));
+  }
+
   function setNav(view) {
     document.querySelectorAll("[data-nav]").forEach((b) => b.setAttribute("aria-current", b.dataset.nav === view ? "page" : "false"));
   }
@@ -941,9 +970,9 @@
   function renderNav() {
     const items = [
       { id: "home", label: "Home", icon: ICON.home },
-      { id: "discover", label: "Discover", icon: ICON.search },
+      { id: "friends", label: "Friends", icon: ICON.friends },
       { id: "upload", label: "", icon: "" },
-      { id: "activity", label: "Activity", icon: ICON.bell },
+      { id: "inbox", label: "Inbox", icon: ICON.bell },
       { id: "profile", label: "Profile", icon: ICON.user },
     ];
     $("#nav").innerHTML = items.map((it) =>
@@ -987,8 +1016,8 @@
     S.activeId = null;
     document.querySelectorAll("#view video").forEach((vid) => vid.pause());
     v.className = "pb-16 overflow-hidden";
-    if (view === "discover") renderDiscover();
-    if (view === "activity") renderActivity();
+    if (view === "friends") renderDiscover();
+    if (view === "inbox") renderActivity();
     if (view === "profile") {
       const target = arg?.ownerId ?? S.user.id;
       if (target !== S.user.id) trackVisit(target);
@@ -1146,7 +1175,7 @@
       </section>`;
 
     $("#pmenu").addEventListener("click", () => openProfileMenu(ownerId, own));
-    $("#psearch").addEventListener("click", () => go("discover"));
+    $("#psearch").addEventListener("click", () => go("friends"));
     document.querySelectorAll("[data-ptab]").forEach((b) =>
       b.addEventListener("click", () => { S.profileTab = b.dataset.ptab; paintProfileGrid(); }),
     );
@@ -1415,7 +1444,7 @@
   $("#nav").addEventListener("click", (e) => {
     const b = e.target.closest("[data-nav]");
     if (!b) return;
-    if (b.dataset.nav === "upload") return openUpload();
+    if (b.dataset.nav === "upload") return openPlusMenu();
     go(b.dataset.nav);
   });
 
@@ -1449,6 +1478,7 @@
     if (document.hidden) document.querySelectorAll("#view video").forEach((v) => v.pause());
   });
 
+  $("#app").classList.add("light-screen");
   renderNav();
   paintAuthTabs("login");
 </script>
