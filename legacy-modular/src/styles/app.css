@@ -1,0 +1,307 @@
+/* ZingTok styles. Colours come from --zt-* variables, which theme/tokens.js sets at runtime. */
+
+:root {
+  --zt-primary: #FF2E88;
+  --zt-secondary: #FF9F1C;
+  --zt-accent: #00E5D0;
+  --zt-highlight: #FFD60A;
+  --zt-violet: #7B2FF7;
+  --zt-paper: #FFF7FB;
+  --zt-ink: #3A0D4F;
+
+  --zt-nav-h: 64px;
+  --zt-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --zt-column-w: min(100vw, 430px);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: "Segoe UI", "Trebuchet MS", system-ui, sans-serif;
+  color: #fff;
+  background: linear-gradient(160deg, var(--zt-primary), var(--zt-violet) 60%, var(--zt-accent));
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus-visible {
+  outline: 3px solid var(--zt-highlight);
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+
+/* ---------- Feed (full-screen vertical, snap per video) ---------- */
+
+#feed {
+  position: fixed;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--zt-column-w);
+  bottom: calc(var(--zt-nav-h) + var(--zt-safe-bottom));
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+#feed::-webkit-scrollbar { display: none; }
+
+.zt-item {
+  position: relative;
+  height: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+}
+
+.zt-media { position: absolute; inset: 0; }
+.zt-media video { width: 100%; height: 100%; object-fit: cover; }
+
+/* Soft glow shapes for items without a video file yet. */
+.zt-blob { position: absolute; border-radius: 50%; opacity: 0.6; }
+.zt-blob-a {
+  width: 70%; aspect-ratio: 1; top: 10%; left: -20%;
+  background: radial-gradient(circle, var(--zt-highlight), transparent 70%);
+}
+.zt-blob-b {
+  width: 80%; aspect-ratio: 1; bottom: -15%; right: -25%;
+  background: radial-gradient(circle, var(--zt-accent), transparent 70%);
+}
+
+/* Bottom scrim so white text stays readable on any gradient. */
+.zt-item::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 45%;
+  background: linear-gradient(transparent, rgba(58, 13, 79, 0.6));
+  pointer-events: none;
+}
+
+/* ---------- Bottom-left: creator, caption, sound ---------- */
+
+.zt-info {
+  position: absolute;
+  left: 16px;
+  right: 84px;
+  bottom: 16px;
+  z-index: 1;
+  text-shadow: 0 1px 6px rgba(58, 13, 79, 0.5);
+}
+.zt-user { margin: 0 0 6px; font-size: 17px; font-weight: 800; }
+.zt-caption { margin: 0 0 8px; font-size: 15px; line-height: 1.4; font-weight: 400; }
+.zt-sound { margin: 0; font-size: 13px; font-weight: 700; }
+
+/* ---------- Right column: actions ---------- */
+
+.zt-actions {
+  position: absolute;
+  right: 10px;
+  bottom: 16px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.zt-avatar {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 8px;
+  padding: 2px;
+  border-radius: 50%;
+  background: conic-gradient(var(--zt-highlight), var(--zt-accent), var(--zt-primary), var(--zt-highlight));
+}
+.zt-avatar-letter {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: var(--zt-violet);
+  font-size: 20px;
+  font-weight: 800;
+}
+.zt-follow {
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--zt-primary);
+  border: 2px solid #fff;
+  font-size: 15px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.zt-action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.zt-action-icon {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(6px);
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+.zt-action-icon svg {
+  width: 28px;
+  height: 28px;
+  filter: drop-shadow(0 2px 4px rgba(58, 13, 79, 0.35));
+}
+.zt-action:active .zt-action-icon { transform: scale(0.9); }
+.zt-count {
+  font-size: 13px;
+  font-weight: 800;
+  text-shadow: 0 1px 4px rgba(58, 13, 79, 0.5);
+}
+
+/* Pressed states: like glows yellow, save glows cyan. */
+.zt-like.is-on .zt-action-icon { color: var(--zt-highlight); }
+.zt-save.is-on .zt-action-icon { color: var(--zt-accent); }
+.zt-action.is-on .zt-action-icon svg { fill: currentColor; }
+
+/* Spinning sound disc: spins only while its video is on screen. */
+.zt-disc {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: conic-gradient(var(--zt-primary), var(--zt-highlight), var(--zt-accent), var(--zt-violet), var(--zt-primary));
+  box-shadow: 0 0 0 6px rgba(255, 255, 255, 0.25);
+  animation: zt-spin 4s linear infinite;
+}
+.zt-disc-core {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+}
+.zt-item:not(.is-active) .zt-disc { animation-play-state: paused; }
+
+@keyframes zt-spin { to { transform: rotate(360deg); } }
+
+/* ---------- Bottom navigation ---------- */
+
+#bottom-nav {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: var(--zt-column-w);
+  height: calc(var(--zt-nav-h) + var(--zt-safe-bottom));
+  padding-bottom: var(--zt-safe-bottom);
+  background: var(--zt-paper);
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -6px 20px rgba(58, 13, 79, 0.2);
+  z-index: 5;
+}
+
+.zt-nav {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  align-items: center;
+  height: var(--zt-nav-h);
+}
+
+.zt-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  color: #8a5aa0;
+  font-size: 11px;
+  font-weight: 700;
+}
+.zt-tab svg { width: 24px; height: 24px; }
+.zt-tab[aria-current="page"] { color: var(--zt-primary); }
+.zt-tab[aria-current="page"] svg { fill: currentColor; }
+
+/* Centre Create button: two colour offsets behind a gradient face, like the familiar layout. */
+.zt-create {
+  justify-self: center;
+  width: 58px;
+  height: 36px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, var(--zt-highlight), var(--zt-secondary));
+  box-shadow: -5px 0 0 var(--zt-accent), 5px 0 0 var(--zt-primary);
+  display: grid;
+  place-items: center;
+}
+.zt-create-inner {
+  font-size: 26px;
+  font-weight: 900;
+  line-height: 1;
+  color: var(--zt-ink);
+}
+
+/* ---------- Toast, loading and error states ---------- */
+
+.zt-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--zt-nav-h) + var(--zt-safe-bottom) + 16px);
+  transform: translateX(-50%);
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--zt-violet);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+  z-index: 10;
+}
+.zt-toast.is-shown { opacity: 1; }
+
+.zt-state {
+  position: relative;
+  height: 100%;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 700;
+  background: linear-gradient(160deg, var(--zt-secondary), var(--zt-primary));
+}
+
+/* ---------- Motion preferences ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .zt-disc { animation: none; }
+  .zt-action-icon { transition: none; }
+  #feed { scroll-behavior: auto; }
+}

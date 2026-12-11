@@ -1,0 +1,1068 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <title>ZingTok</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: { extend: { colors: { zing: { pink: '#FE2C55', cyan: '#25F4EE', violet: '#7B2FF7' } } } },
+    };
+  </script>
+  <style>
+    html, body { height: 100%; margin: 0; overflow: hidden; background: #000; }
+    .slide { height: 100dvh; scroll-snap-align: start; scroll-snap-stop: always; }
+    #view { position: absolute; inset: 0; overflow: hidden; }
+    .feed { height: 100dvh; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; }
+    .feed::-webkit-scrollbar { display: none; }
+    .input { background: #18181b; border: 1px solid #3f3f46; border-radius: .75rem; padding: .7rem .9rem; color: #fff; outline: none; width: 100%; }
+    .input:focus { border-color: #25F4EE; }
+    .btn-primary { background: linear-gradient(90deg, #FE2C55, #7B2FF7); color: #fff; font-weight: 700; border-radius: .75rem; padding: .75rem 1rem; }
+    .btn-primary:disabled { opacity: .5; }
+    .btn-ghost { border: 1px solid #3f3f46; border-radius: .75rem; padding: .7rem 1rem; color: #e4e4e7; }
+    .btn-danger { background: #E5174F; color: #fff; font-weight: 700; border-radius: .75rem; padding: .75rem 1rem; }
+    .chip { border: 1px solid #3f3f46; border-radius: 999px; padding: .3rem .7rem; font-size: .8rem; color: #25F4EE; }
+    .like-btn.liked svg { fill: #FE2C55; color: #FE2C55; }
+    .slide .disc { animation: spin 4s linear infinite; animation-play-state: paused; }
+    .slide.is-active .disc { animation-play-state: running; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .nav-btn { color: #a1a1aa; font-size: 11px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+    .nav-btn[aria-current="page"] { color: #fff; }
+    .plus-btn { width: 48px; height: 32px; border-radius: 10px; background: #fff; color: #000; font-weight: 900; font-size: 22px; line-height: 32px; text-align: center; box-shadow: -4px 0 #25F4EE, 4px 0 #FE2C55; }
+  </style>
+</head>
+<body class="bg-black text-white" style="font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;">
+
+<div id="app" class="relative mx-auto h-[100dvh] w-full max-w-md overflow-hidden bg-black">
+
+  <!-- Sign in -->
+  <section id="auth" class="hidden absolute inset-0 z-50 flex flex-col justify-center gap-4 bg-gradient-to-b from-zing-pink/30 via-black to-black p-6">
+    <h1 class="text-4xl font-extrabold tracking-tight">ZingTok</h1>
+    <p class="text-sm text-zinc-300">Short videos with live likes and comments.</p>
+    <div class="flex gap-2 text-sm">
+      <button data-auth-tab="login" class="chip">Log in</button>
+      <button data-auth-tab="signup" class="chip">Sign up</button>
+    </div>
+    <form id="auth-form" class="flex flex-col gap-3">
+      <input id="auth-email" type="email" placeholder="Email" autocomplete="email" class="input" />
+      <input id="auth-password" type="password" placeholder="Password (6+ characters)" autocomplete="current-password" class="input" />
+      <button id="auth-submit" type="submit" class="btn-primary">Log in</button>
+    </form>
+    <button id="auth-guest" type="button" class="btn-ghost">Continue as guest</button>
+    <p id="auth-msg" class="min-h-5 text-sm text-zing-cyan"></p>
+  </section>
+
+  <!-- Screens -->
+  <main id="view"></main>
+
+  <!-- Bottom navigation -->
+  <nav id="nav" class="hidden absolute inset-x-0 bottom-0 z-40 grid h-16 grid-cols-5 items-center border-t border-zinc-800 bg-black/95 backdrop-blur"></nav>
+
+  <!-- Sheet: comments and upload -->
+  <div id="sheet" class="hidden absolute inset-0 z-[45]">
+    <div class="absolute inset-0 bg-black/60" data-close></div>
+    <div id="sheet-panel" class="absolute inset-x-0 bottom-0 flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl bg-zinc-900"></div>
+  </div>
+
+  <div id="toast" class="pointer-events-none absolute left-1/2 top-4 z-[60] -translate-x-1/2 rounded-full bg-zinc-800 px-4 py-2 text-sm opacity-0 transition-opacity"></div>
+</div>
+
+<script type="module">
+  import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm";
+
+  // ============================ CONFIG ============================
+  const SUPABASE = {
+    url: "https://okwvnklmvxutpwoatwiu.supabase.co",
+    anonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9rd3Zua2xtdnh1dHB3b2F0d2l1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4MTMzMDQsImV4cCI6MjExMjM4OTMwNH0.XyeQ9Yg8EfxdbRolC-ifIVN2U3sIMwid9Chg9x-h4GQ",
+  };
+  const BUCKET = "videos";
+  const MAX_BYTES = 60 * 1024 * 1024;
+  const MAX_SECONDS = 60;
+  const VIDEO_TYPES = ["video/mp4", "video/webm", "video/quicktime"];
+
+  const sb = createClient(SUPABASE.url, SUPABASE.anonKey, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, flowType: "pkce" },
+  });
+
+  // ============================ STATE ============================
+  const S = {
+    user: null,
+    handle: "@you",
+    videos: [],
+    likedIds: new Set(),
+    viewed: new Set(),
+    mute: true,
+    view: "home",
+    activeId: null,
+    focusId: null,
+    channels: [],
+    activityChannel: null,
+    closeSheet: null,
+    io: null,
+  };
+  let authMode = "login";
+  const blocked = new Set();
+
+  // ============================ HELPERS ============================
+  const $ = (sel) => document.querySelector(sel);
+  const esc = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const fmt = (n = 0) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, "") + "K" : String(n));
+  const cleanHandle = (raw) => {
+    const body = String(raw).replace(/^@/, "").replace(/[^A-Za-z0-9_.]/g, "").slice(0, 24);
+    return body ? "@" + body : "";
+  };
+  const parseTags = (text) => [...new Set([...text.matchAll(/#([\p{L}\p{N}_]{1,30})/gu)].map((m) => m[1].toLowerCase()))].slice(0, 10);
+  const encodePath = (p) => p.split("/").map(encodeURIComponent).join("/");
+  const publicUrl = (path) => `${SUPABASE.url}/storage/v1/object/public/${BUCKET}/${encodePath(path)}`;
+
+  const ICON = {
+    more: '<svg viewBox="0 0 24 24" class="h-8 w-8" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
+    home: '<svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/></svg>',
+    search: '<svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
+    bell: '<svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M18 8a6 6 0 10-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg>',
+    user: '<svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>',
+    heart: '<svg viewBox="0 0 24 24" class="h-8 w-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 21s-7.5-4.6-9.3-9.1C1.5 7.8 3.5 4.5 7 4.5c2 0 3.5 1.1 5 3 1.5-1.9 3-3 5-3 3.5 0 5.5 3.3 4.3 6.4C19.5 15.4 12 21 12 21z"/></svg>',
+    comment: '<svg viewBox="0 0 24 24" class="h-8 w-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/></svg>',
+    share: '<svg viewBox="0 0 24 24" class="h-8 w-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M14 4l7 7-7 7v-4c-5 0-8.5 1.6-11 6 1-6.5 4.5-11 11-11V4z"/></svg>',
+  };
+
+  function toast(msg) {
+    const t = $("#toast");
+    t.textContent = msg;
+    t.classList.remove("opacity-0");
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => t.classList.add("opacity-0"), 2400);
+  }
+  function setAuthMsg(msg) { $("#auth-msg").textContent = msg; }
+
+  // Database row -> the shape the UI uses. Counts come from the video_stats view.
+  function normalize(row, stats) {
+    return {
+      id: row.id,
+      ownerId: row.owner_id,
+      username: (row.handle || "@user").replace("@", ""),
+      caption: row.caption || "",
+      hashtags: row.hashtags || [],
+      videoUrl: row.src || "",
+      thumbUrl: row.thumbnail_url || "",
+      likeCount: Number(stats?.like_count ?? 0),
+      commentCount: Number(stats?.comment_count ?? 0),
+      viewCount: Number(row.view_count ?? 0),
+      createdAt: row.created_at,
+    };
+  }
+
+  // Loads the newest videos with counts, and which of them the current user has liked.
+  async function fetchVideos(ownerId = null) {
+    let q = sb.from("videos").select("*").order("created_at", { ascending: false }).limit(ownerId ? 60 : 30);
+    if (ownerId) q = q.eq("owner_id", ownerId);
+    const { data, error } = await q;
+    if (error) throw error;
+    const rows = data.filter((r) => !blocked.has(r.owner_id));
+    if (!rows.length) return { videos: [], mine: new Set() };
+
+    const ids = rows.map((r) => r.id);
+    const [stats, mine] = await Promise.all([
+      sb.from("video_stats").select("*").in("video_id", ids),
+      sb.from("reactions").select("video_id").eq("user_id", S.user.id).eq("kind", "like").in("video_id", ids),
+    ]);
+    if (stats.error) throw stats.error;
+    if (mine.error) throw mine.error;
+    const byId = new Map(stats.data.map((s) => [s.video_id, s]));
+    return {
+      videos: rows.map((r) => normalize(r, byId.get(r.id))),
+      mine: new Set(mine.data.map((m) => m.video_id)),
+    };
+  }
+
+  // ============================ MEDIA ============================
+  const readDuration = (file) =>
+    new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const probe = document.createElement("video");
+      probe.preload = "metadata";
+      probe.onloadedmetadata = () => { URL.revokeObjectURL(url); resolve(probe.duration); };
+      probe.onerror = () => { URL.revokeObjectURL(url); reject(new Error("This video cannot be read.")); };
+      probe.src = url;
+    });
+
+  // A vertical JPEG taken from the first half-second of the video. Returns null if the browser cannot do it.
+  function makeThumbnail(file) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const v = document.createElement("video");
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = "auto";
+      let finished = false;
+      const done = (blob) => {
+        if (finished) return;
+        finished = true;
+        URL.revokeObjectURL(url);
+        resolve(blob);
+      };
+      v.onloadeddata = () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 2); };
+      v.onseeked = () => {
+        const W = 540, H = 960;
+        const canvas = document.createElement("canvas");
+        canvas.width = W;
+        canvas.height = H;
+        const scale = Math.max(W / v.videoWidth, H / v.videoHeight);
+        const dw = v.videoWidth * scale, dh = v.videoHeight * scale;
+        canvas.getContext("2d").drawImage(v, (W - dw) / 2, (H - dh) / 2, dw, dh);
+        canvas.toBlob((b) => done(b), "image/jpeg", 0.8);
+      };
+      v.onerror = () => done(null);
+      setTimeout(() => done(null), 8000);
+      v.src = url;
+    });
+  }
+
+  // Uploads one file to the videos bucket with a progress callback (XHR gives progress; the SDK does not).
+  async function uploadFile(path, file, onProgress) {
+    const { data } = await sb.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) throw new Error("Sign in first.");
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", `${SUPABASE.url}/storage/v1/object/${BUCKET}/${encodePath(path)}`);
+      xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+      xhr.setRequestHeader("apikey", SUPABASE.anonKey);
+      xhr.setRequestHeader("x-upsert", "false");
+      xhr.setRequestHeader("Content-Type", file.type);
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) return resolve();
+        let msg = `Upload failed (${xhr.status})`;
+        try { msg = JSON.parse(xhr.responseText).message || msg; } catch {}
+        reject(new Error(msg));
+      };
+      xhr.onerror = () => reject(new Error("Network error during upload"));
+      xhr.send(file);
+    });
+  }
+
+  // Stores the video and its thumbnail in the user's own folder, then saves the row.
+  async function publish(file, caption, onProgress) {
+    const uid = S.user.id;
+    const id = crypto.randomUUID();
+    const ext = ((file.name.split(".").pop() || "mp4").replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 5)) || "mp4";
+    const videoPath = `${uid}/${id}.${ext}`;
+    const thumbPath = `${uid}/${id}-thumb.jpg`;
+
+    await uploadFile(videoPath, file, onProgress);
+
+    let thumbUrl = "";
+    const thumb = await makeThumbnail(file);
+    if (thumb) {
+      try {
+        await uploadFile(thumbPath, thumb, null);
+        thumbUrl = publicUrl(thumbPath);
+      } catch {
+        thumbUrl = "";
+      }
+    }
+
+    const hashtags = parseTags(caption);
+    const { error } = await sb.from("videos").insert({
+      id,
+      owner_id: uid,
+      handle: S.handle,
+      caption,
+      sound: "Original sound",
+      tone: 0,
+      src: publicUrl(videoPath),
+      thumbnail_url: thumbUrl || null,
+      hashtags,
+    });
+    if (error) throw new Error("Saved the file, but not the post: " + error.message);
+    return id;
+  }
+
+  // ============================ AUTH ============================
+  async function loadHandle(uid) {
+    const { data } = await sb.from("profiles").select("handle").eq("id", uid).maybeSingle();
+    return data?.handle ?? "@you";
+  }
+
+  // Deferred so Supabase calls are not made inside the auth callback.
+  sb.auth.onAuthStateChange((_event, session) => {
+    const user = session?.user ?? null;
+    const changed = (user?.id ?? null) !== (S.user?.id ?? null);
+    S.user = user;
+    setTimeout(async () => {
+      if (!user) { showAuth(); return; }
+      if (changed) {
+        S.handle = await loadHandle(user.id);
+        showApp();
+      }
+    }, 0);
+  });
+
+  function showAuth() {
+    stopListeners();
+    S.videos = [];
+    blocked.clear();
+    $("#auth").classList.remove("hidden");
+    $("#nav").classList.add("hidden");
+    $("#view").innerHTML = "";
+  }
+
+  function showApp() {
+    $("#auth").classList.add("hidden");
+    $("#nav").classList.remove("hidden");
+    startRealtime();
+    loadBlocked().then(() => go("home"));
+  }
+
+  function paintAuthTabs() {
+    document.querySelectorAll("[data-auth-tab]").forEach((b) => {
+      const on = b.dataset.authTab === authMode;
+      b.style.background = on ? "#fff" : "";
+      b.style.color = on ? "#000" : "";
+    });
+    $("#auth-submit").textContent = authMode === "login" ? "Log in" : "Create account";
+    $("#auth-password").autocomplete = authMode === "login" ? "current-password" : "new-password";
+  }
+
+  document.querySelectorAll("[data-auth-tab]").forEach((b) =>
+    b.addEventListener("click", () => { authMode = b.dataset.authTab; paintAuthTabs(); setAuthMsg(""); }),
+  );
+
+  $("#auth-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = $("#auth-email").value.trim();
+    const password = $("#auth-password").value;
+    if (!email.includes("@")) return setAuthMsg("Enter a valid email.");
+    if (password.length < 6) return setAuthMsg("Password must be at least 6 characters.");
+    $("#auth-submit").disabled = true;
+    setAuthMsg("Please wait…");
+    try {
+      if (authMode === "login") {
+        const { error } = await sb.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        setAuthMsg("");
+      } else {
+        const { data, error } = await sb.auth.signUp({ email, password });
+        if (error) throw error;
+        setAuthMsg(data.session ? "" : "Account created. Check your email to confirm, then log in.");
+      }
+    } catch (err) {
+      setAuthMsg(err.message);
+    } finally {
+      $("#auth-submit").disabled = false;
+    }
+  });
+
+  $("#auth-guest").addEventListener("click", async () => {
+    setAuthMsg("Starting guest mode…");
+    const { error } = await sb.auth.signInAnonymously();
+    if (error) setAuthMsg("Guest mode needs Anonymous sign-ins turned on in Supabase (Authentication > Providers > Anonymous).");
+  });
+
+  // ============================ REPORT AND BLOCK ============================
+  const REPORT_REASONS = [
+    "Spam or scams", "Harassment or bullying", "Nudity or sexual content",
+    "Violence or dangerous acts", "Hate or abuse", "Copyright or impersonation", "Something else",
+  ];
+
+  // Blocked accounts are stored in the blocks table and kept in memory, so filtering is instant.
+  async function loadBlocked() {
+    blocked.clear();
+    if (!S.user) return;
+    const { data, error } = await sb.from("blocks").select("blocked_id").eq("blocker_id", S.user.id);
+    if (error) return toast("Could not load blocks: " + error.message);
+    data.forEach((r) => blocked.add(r.blocked_id));
+  }
+
+  async function toggleBlock(targetId) {
+    if (!S.user || targetId === S.user.id) return;
+    const wasBlocked = blocked.has(targetId);
+    const req = wasBlocked
+      ? sb.from("blocks").delete().match({ blocker_id: S.user.id, blocked_id: targetId })
+      : sb.from("blocks").insert({ id: `${S.user.id}|${targetId}`, blocker_id: S.user.id, blocked_id: targetId, created_at: Date.now() });
+    const { error } = await req;
+    if (error && error.code !== "23505") return toast("Could not update block: " + error.message);
+    if (wasBlocked) blocked.delete(targetId); else blocked.add(targetId);
+    toast(wasBlocked ? "Unblocked" : "Blocked. You will no longer see their videos or comments.");
+    refreshFeed();
+  }
+
+  // Reports are stored for review. Users cannot read them back (no select policy on reports).
+  function openReport(kind, targetId, targetOwnerId, label) {
+    if (!S.user) return toast("Sign in first");
+    openSheet(`
+      <div class="flex flex-col gap-2 overflow-y-auto p-4">
+        <div class="flex items-center justify-between">
+          <b class="text-lg">Report ${esc(label)}</b>
+          <button data-close class="btn-ghost px-3 py-1">Close</button>
+        </div>
+        <p class="text-sm text-zinc-400">Why are you reporting this? Our team reviews every report.</p>
+        ${REPORT_REASONS.map((r) => `<button data-reason="${esc(r)}" class="btn-ghost w-full text-left">${esc(r)}</button>`).join("")}
+      </div>`);
+    $("#sheet-panel").querySelectorAll("[data-reason]").forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        const { error } = await sb.from("reports").insert({
+          id: crypto.randomUUID(),
+          kind,
+          target_id: targetId,
+          target_owner_id: targetOwnerId,
+          reporter_id: S.user.id,
+          reason: btn.dataset.reason,
+          created_at: Date.now(),
+        });
+        if (error) { btn.disabled = false; return toast("Could not send report: " + error.message); }
+        closeSheet();
+        toast("Thanks. We will review this report.");
+      }),
+    );
+  }
+
+  function openMore(id) {
+    const v = S.videos.find((x) => x.id === id);
+    if (!v) return;
+    const own = v.ownerId === S.user?.id;
+    openSheet(`
+      <div class="flex flex-col gap-2 p-4">
+        <div class="flex items-center justify-between">
+          <b class="text-lg">More</b>
+          <button data-close class="btn-ghost px-3 py-1">Close</button>
+        </div>
+        <button id="m-report" class="btn-ghost w-full text-left">Report this video</button>
+        ${own ? "" : `<button id="m-block" class="${blocked.has(v.ownerId) ? "btn-ghost" : "btn-danger"} w-full text-left">${blocked.has(v.ownerId) ? "Unblock" : "Block"} @${esc(v.username)}</button>`}
+      </div>`);
+    $("#m-report").addEventListener("click", () => openReport("video", v.id, v.ownerId, "video"));
+    $("#m-block")?.addEventListener("click", async () => {
+      await toggleBlock(v.ownerId);
+      closeSheet();
+    });
+  }
+
+  // ============================ REALTIME ============================
+  let refreshTimer = null;
+  const scheduleRefresh = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshFeed, 400); };
+
+  // Any change to videos, likes or comments refreshes the feed counts live.
+  function startRealtime() {
+    stopListeners();
+    const ch = sb
+      .channel("zt-feed")
+      .on("postgres_changes", { event: "*", schema: "public", table: "videos" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "reactions" }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "comments" }, scheduleRefresh)
+      .subscribe();
+    S.channels.push(ch);
+  }
+
+  function stopListeners() {
+    S.channels.forEach((ch) => sb.removeChannel(ch));
+    S.channels = [];
+    stopActivity();
+  }
+
+  async function refreshFeed() {
+    if (!S.user || S.view !== "home") return;
+    try {
+      const { videos, mine } = await fetchVideos();
+      S.videos = videos;
+      S.likedIds = mine;
+      renderFeedSync();
+    } catch (err) {
+      toast("Feed: " + err.message);
+    }
+  }
+
+  // ============================ FEED ============================
+  function buildSlide(v) {
+    const el = document.createElement("section");
+    el.className = "slide relative overflow-hidden bg-zinc-900";
+    el.dataset.id = v.id;
+    el.innerHTML = `
+      <video data-role="media" class="absolute inset-0 h-full w-full object-cover" playsinline loop preload="none"
+        poster="${esc(v.thumbUrl)}" data-src="${esc(v.videoUrl)}"></video>
+      <div class="pointer-events-none absolute inset-x-0 bottom-0 h-2/3 bg-gradient-to-t from-black/85 to-transparent"></div>
+      <div class="absolute bottom-20 left-4 right-20 z-10">
+        <p class="text-base font-bold drop-shadow">@${esc(v.username)}</p>
+        <p class="mt-1 text-sm leading-snug drop-shadow">${esc(v.caption)}</p>
+        <p class="mt-1 text-sm font-semibold text-zing-cyan">${v.hashtags.map((h) => "#" + esc(h)).join(" ")}</p>
+        <p class="mt-2 flex items-center gap-2 text-xs text-zinc-200">
+          <span class="disc inline-block h-5 w-5 rounded-full bg-gradient-to-br from-zing-pink to-zing-cyan"></span>Original sound
+        </p>
+      </div>
+      <div class="absolute bottom-20 right-3 z-10 flex flex-col items-center gap-5">
+        <button data-act="profile" class="flex h-12 w-12 items-center justify-center rounded-full border-2 border-white bg-zinc-700 text-lg font-bold" aria-label="Creator profile">${esc((v.username || "?").charAt(0).toUpperCase())}</button>
+        <button data-act="like" class="like-btn flex flex-col items-center gap-1" aria-label="Like">
+          <span>${ICON.heart}</span><span data-count="like" class="text-xs font-bold">${fmt(v.likeCount)}</span>
+        </button>
+        <button data-act="comment" class="flex flex-col items-center gap-1" aria-label="Comments">
+          <span>${ICON.comment}</span><span data-count="comment" class="text-xs font-bold">${fmt(v.commentCount)}</span>
+        </button>
+        <button data-act="share" class="flex flex-col items-center gap-1" aria-label="Share">
+          <span>${ICON.share}</span><span class="text-xs font-bold">Share</span>
+        </button>
+        <button data-act="more" class="flex flex-col items-center gap-1" aria-label="More options">
+          <span>${ICON.more}</span>
+        </button>
+      </div>
+      <div class="absolute left-4 top-4 z-10 rounded-full bg-black/40 px-3 py-1 text-xs">
+        <span data-count="view">${fmt(v.viewCount)}</span> views
+      </div>`;
+    el.querySelector(".like-btn").classList.toggle("liked", S.likedIds.has(v.id));
+    return el;
+  }
+
+  function updateSlide(el, v) {
+    el.querySelector('[data-count="like"]').textContent = fmt(v.likeCount);
+    el.querySelector('[data-count="comment"]').textContent = fmt(v.commentCount);
+    el.querySelector('[data-count="view"]').textContent = fmt(v.viewCount);
+    el.querySelector(".like-btn").classList.toggle("liked", S.likedIds.has(v.id));
+  }
+
+  function updateLikeButtons() {
+    document.querySelectorAll(".slide").forEach((el) => {
+      el.querySelector(".like-btn")?.classList.toggle("liked", S.likedIds.has(el.dataset.id));
+    });
+  }
+
+  // Keeps existing slides in place (so playing videos keep playing), inserts new ones in order.
+  function renderFeedSync() {
+    const feed = $(".feed");
+    if (!feed) return;
+
+    if (!S.videos.length) {
+      feed.innerHTML = `<div class="empty flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
+        <p class="text-lg font-bold">No videos yet</p>
+        <button data-action="upload" class="btn-primary">Upload the first video</button></div>`;
+      return;
+    }
+    if (feed.querySelector(".empty")) feed.innerHTML = "";
+
+    const existing = new Map([...feed.querySelectorAll(".slide")].map((el) => [el.dataset.id, el]));
+    const anchor = S.activeId ? feed.querySelector(`.slide[data-id="${S.activeId}"]`) : null;
+    const anchorTop = anchor?.offsetTop ?? null;
+
+    let prev = null;
+    for (const v of S.videos) {
+      let el = existing.get(v.id);
+      if (el) {
+        updateSlide(el, v);
+      } else {
+        el = buildSlide(v);
+        feed.insertBefore(el, prev ? prev.nextSibling : feed.firstChild);
+        if (S.io) S.io.observe(el);
+      }
+      prev = el;
+    }
+    for (const [id, el] of existing) if (!S.videos.some((v) => v.id === id)) el.remove();
+
+    if (anchor && anchorTop !== null) feed.scrollTop += anchor.offsetTop - anchorTop;
+
+    if (S.focusId) {
+      const target = feed.querySelector(`.slide[data-id="${CSS.escape(S.focusId)}"]`);
+      if (target) {
+        target.scrollIntoView({ block: "start" });
+        S.focusId = null;
+      }
+    }
+  }
+
+  function observeFeed() {
+    S.io?.disconnect();
+    const feed = $(".feed");
+    S.io = new IntersectionObserver(
+      (entries) => {
+        for (const en of entries) if (en.isIntersecting && en.intersectionRatio >= 0.6) activate(en.target);
+      },
+      { root: feed, threshold: [0.6] },
+    );
+    feed.querySelectorAll(".slide").forEach((el) => S.io.observe(el));
+  }
+
+  function loadSource(video) {
+    if (!video.getAttribute("src") && video.dataset.src) video.src = video.dataset.src;
+  }
+  function unloadSource(video) {
+    if (video.getAttribute("src")) { video.removeAttribute("src"); video.load(); }
+  }
+
+  // Plays the current video, prepares the neighbours, and unloads the rest to save data and memory.
+  function activate(el) {
+    if (S.activeId === el.dataset.id) return;
+    S.activeId = el.dataset.id;
+    const slides = [...$(".feed").querySelectorAll(".slide")];
+    const index = slides.indexOf(el);
+    slides.forEach((s, i) => {
+      const video = s.querySelector("video");
+      s.classList.toggle("is-active", i === index);
+      if (i === index) {
+        loadSource(video);
+        video.muted = S.mute;
+        video.play().catch(() => {});
+      } else if (Math.abs(i - index) === 1) {
+        loadSource(video);
+        video.pause();
+      } else {
+        video.pause();
+        unloadSource(video);
+      }
+    });
+    trackView(el.dataset.id);
+  }
+
+  // One view per video per session, counted in the database.
+  function trackView(id) {
+    if (S.viewed.has(id)) return;
+    S.viewed.add(id);
+    sb.rpc("increment_view", { vid: id }).then(() => {}, () => {});
+  }
+
+  async function toggleLike(id) {
+    const wasLiked = S.likedIds.has(id);
+    if (wasLiked) S.likedIds.delete(id); else S.likedIds.add(id);
+    updateLikeButtons();
+    const req = wasLiked
+      ? sb.from("reactions").delete().match({ video_id: id, user_id: S.user.id, kind: "like" })
+      : sb.from("reactions").insert({ video_id: id, user_id: S.user.id, kind: "like" });
+    const { error } = await req;
+    if (error && error.code !== "23505") {
+      if (wasLiked) S.likedIds.add(id); else S.likedIds.delete(id);
+      updateLikeButtons();
+      toast("Like failed: " + error.message);
+    }
+  }
+
+  async function shareVideo(id) {
+    const v = S.videos.find((x) => x.id === id);
+    const url = `${location.origin}${location.pathname}#v=${id}`;
+    if (navigator.share) {
+      try { await navigator.share({ title: "ZingTok", text: v?.caption || "Watch on ZingTok", url }); return; } catch {}
+    }
+    try { await navigator.clipboard.writeText(url); toast("Link copied"); } catch { toast(url); }
+  }
+
+  // ============================ COMMENTS (drawer) ============================
+  function openComments(id) {
+    const video = S.videos.find((v) => v.id === id);
+    if (!video) return;
+    openSheet(`
+      <div class="flex h-[70dvh] flex-col">
+        <div class="flex items-center justify-between border-b border-zinc-800 p-4">
+          <b>Comments</b>
+          <button data-close class="btn-ghost px-3 py-1" aria-label="Close">Close</button>
+        </div>
+        <ul id="cmt-list" class="flex-1 space-y-4 overflow-y-auto p-4">
+          <li class="text-zinc-500">Loading…</li>
+        </ul>
+        <form id="cmt-form" class="flex gap-2 border-t border-zinc-800 p-3">
+          <input id="cmt-input" maxlength="300" placeholder="Add a comment" class="input" />
+          <button class="btn-primary px-4" type="submit">Send</button>
+        </form>
+      </div>`);
+
+    $("#cmt-list").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-report-comment]");
+      if (b) openReport("comment", b.dataset.reportComment, b.dataset.owner, "comment");
+    });
+
+    const seen = new Set();
+    const addItem = (c) => {
+      if (seen.has(c.id) || blocked.has(c.user_id)) return;
+      seen.add(c.id);
+      const li = document.createElement("li");
+      li.innerHTML = `<p class="text-xs text-zinc-400">@${esc(c.handle.replace("@", ""))}</p><p class="text-sm">${esc(c.text)}</p>
+        <button data-report-comment="${esc(c.id)}" data-owner="${esc(c.user_id)}" class="mt-1 text-xs text-zinc-500 underline">Report</button>`;
+      const list = $("#cmt-list");
+      list.querySelector(".empty-note")?.remove();
+      list.append(li);
+    };
+
+    sb.from("comments").select("*").eq("video_id", id).order("created_at", { ascending: true }).limit(200)
+      .then(({ data, error }) => {
+        const list = $("#cmt-list");
+        if (!list) return;
+        list.innerHTML = "";
+        if (error) { list.innerHTML = '<li class="text-zinc-500">Could not load comments.</li>'; return; }
+        if (!data.length) list.innerHTML = '<li class="empty-note text-zinc-500">No comments yet. Be the first.</li>';
+        data.forEach(addItem);
+      });
+
+    const ch = sb
+      .channel("cmt-" + id)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "comments", filter: `video_id=eq.${id}` }, (p) => addItem(p.new))
+      .subscribe();
+    S.closeSheet = () => sb.removeChannel(ch);
+
+    $("#cmt-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = $("#cmt-input");
+      const text = input.value.trim();
+      if (!text) return;
+      const row = {
+        id: crypto.randomUUID(),
+        video_id: id,
+        video_owner_id: video.ownerId,
+        user_id: S.user.id,
+        handle: S.handle,
+        text,
+      };
+      const { error } = await sb.from("comments").insert(row);
+      if (error) return toast("Could not send: " + error.message);
+      addItem(row);
+      input.value = "";
+    });
+  }
+
+  // ============================ SHEET ============================
+  function openSheet(html) {
+    $("#sheet-panel").innerHTML = html;
+    $("#sheet").classList.remove("hidden");
+  }
+
+  function closeSheet() {
+    S.closeSheet?.();
+    S.closeSheet = null;
+    $("#sheet").classList.add("hidden");
+    $("#sheet-panel").innerHTML = "";
+  }
+
+  $("#sheet").addEventListener("click", (e) => { if (e.target.closest("[data-close]")) closeSheet(); });
+
+  // ============================ UPLOAD ============================
+  function openUpload() {
+    if (!S.user) return toast("Sign in first");
+    openSheet(`
+      <div class="flex flex-col gap-3 overflow-y-auto p-4">
+        <div class="flex items-center justify-between">
+          <b class="text-lg">New video</b>
+          <button data-close class="btn-ghost px-3 py-1">Close</button>
+        </div>
+        <label class="block cursor-pointer rounded-xl border-2 border-dashed border-zinc-700 p-6 text-center text-sm text-zinc-300">
+          Choose a video from your gallery or camera (MP4, WebM or MOV, up to ${MAX_SECONDS} s and ${MAX_BYTES / 1048576} MB)
+          <input id="v-file" type="file" accept="video/*" class="hidden" />
+        </label>
+        <video id="v-prev" class="hidden aspect-[9/16] max-h-[45dvh] w-full rounded-xl bg-black object-cover" playsinline muted loop controls></video>
+        <textarea id="v-cap" rows="3" maxlength="150" class="input" placeholder="Caption. Add #hashtags"></textarea>
+        <div class="h-2 overflow-hidden rounded bg-zinc-800"><div id="v-bar" class="h-full w-0 bg-gradient-to-r from-zing-pink to-zing-cyan transition-all"></div></div>
+        <p id="v-msg" class="min-h-5 text-sm text-zinc-400"></p>
+        <button id="v-post" class="btn-primary" disabled>Post</button>
+      </div>`);
+
+    let file = null;
+    $("#v-file").addEventListener("change", async (e) => {
+      const chosen = e.target.files?.[0];
+      if (!chosen) return;
+      $("#v-msg").textContent = "";
+      if (!VIDEO_TYPES.includes(chosen.type)) return ($("#v-msg").textContent = "Choose an MP4, WebM or MOV video.");
+      if (chosen.size > MAX_BYTES) return ($("#v-msg").textContent = `Video must be under ${MAX_BYTES / 1048576} MB.`);
+      try {
+        const seconds = await readDuration(chosen);
+        if (seconds > MAX_SECONDS) return ($("#v-msg").textContent = `Video must be ${MAX_SECONDS} seconds or shorter.`);
+      } catch (err) {
+        return ($("#v-msg").textContent = err.message);
+      }
+      file = chosen;
+      const prev = $("#v-prev");
+      prev.src = URL.createObjectURL(chosen);
+      prev.classList.remove("hidden");
+      $("#v-post").disabled = false;
+    });
+
+    $("#v-post").addEventListener("click", async () => {
+      const caption = $("#v-cap").value.trim();
+      if (!file) return;
+      if (!caption) return ($("#v-msg").textContent = "Add a caption (hashtags help people find your video).");
+      const btn = $("#v-post");
+      btn.disabled = true;
+      $("#v-msg").textContent = "Uploading…";
+      try {
+        const id = await publish(file, caption, (p) => {
+          $("#v-bar").style.width = `${Math.round(p * 100)}%`;
+        });
+        closeSheet();
+        toast("Posted!");
+        S.focusId = id;
+        go("home");
+      } catch (err) {
+        $("#v-msg").textContent = err.message;
+        btn.disabled = false;
+      }
+    });
+  }
+
+  // ============================ SCREENS ============================
+  function setNav(view) {
+    document.querySelectorAll("[data-nav]").forEach((b) => b.setAttribute("aria-current", b.dataset.nav === view ? "page" : "false"));
+  }
+
+  function renderNav() {
+    const items = [
+      { id: "home", label: "Home", icon: ICON.home },
+      { id: "discover", label: "Discover", icon: ICON.search },
+      { id: "upload", label: "", icon: "" },
+      { id: "activity", label: "Activity", icon: ICON.bell },
+      { id: "profile", label: "Profile", icon: ICON.user },
+    ];
+    $("#nav").innerHTML = items.map((it) =>
+      it.id === "upload"
+        ? `<div class="flex justify-center"><button data-nav="upload" class="plus-btn" aria-label="Upload">+</button></div>`
+        : `<button data-nav="${it.id}" class="nav-btn py-2">${it.icon}<span>${it.label}</span></button>`,
+    ).join("");
+  }
+
+  function stopActivity() {
+    if (S.activityChannel) sb.removeChannel(S.activityChannel);
+    S.activityChannel = null;
+  }
+
+  function go(view, arg) {
+    stopActivity();
+    S.view = view;
+    setNav(view);
+    const v = $("#view");
+    if (view === "home") {
+      if (arg?.focusId) S.focusId = arg.focusId;
+      v.className = "";
+      v.innerHTML = `<section class="feed"></section>
+        <button id="mute" class="absolute right-4 top-4 z-20 rounded-full bg-black/40 p-2" aria-label="Mute or unmute">
+          <span id="mute-ico">${S.mute ? "🔇" : "🔊"}</span></button>`;
+      $("#mute").addEventListener("click", toggleMute);
+      renderFeedSync();
+      observeFeed();
+      refreshFeed().then(() => {
+        if (location.hash.startsWith("#v=") && !S.focusId) {
+          S.focusId = decodeURIComponent(location.hash.slice(3));
+          history.replaceState(null, "", location.pathname);
+          renderFeedSync();
+        }
+      });
+      return;
+    }
+    // Other screens leave the feed: stop all playback.
+    S.io?.disconnect();
+    S.io = null;
+    S.activeId = null;
+    document.querySelectorAll("#view video").forEach((vid) => vid.pause());
+    v.className = "pb-16 overflow-hidden";
+    if (view === "discover") renderDiscover();
+    if (view === "activity") renderActivity();
+    if (view === "profile") renderProfile(arg?.ownerId ?? S.user.id);
+  }
+
+  function toggleMute() {
+    S.mute = !S.mute;
+    document.querySelectorAll(".slide video").forEach((vid) => (vid.muted = S.mute));
+    const ico = $("#mute-ico");
+    if (ico) ico.textContent = S.mute ? "🔇" : "🔊";
+  }
+
+  function tileHtml(v, icon = "♥", count = v.likeCount) {
+    return `
+      <button data-open="${esc(v.id)}" class="relative aspect-[9/16] overflow-hidden rounded bg-zinc-800">
+        ${v.thumbUrl ? `<img src="${esc(v.thumbUrl)}" loading="lazy" alt="" class="h-full w-full object-cover" />` : ""}
+        <span class="absolute bottom-1 left-1 text-[11px] font-bold drop-shadow">${icon} ${fmt(count)}</span>
+      </button>`;
+  }
+
+  function renderDiscover() {
+    $("#view").innerHTML = `
+      <section class="h-full space-y-4 overflow-y-auto px-4 pb-24 pt-6">
+        <h2 class="text-xl font-bold">Discover</h2>
+        <input id="q" type="search" placeholder="Search captions, #hashtags or creators" class="input" />
+        <div id="tags" class="flex flex-wrap gap-2"></div>
+        <p id="qstat" class="text-sm text-zinc-400"></p>
+        <div id="grid" class="grid grid-cols-3 gap-1"></div>
+      </section>`;
+
+    const counts = new Map();
+    S.videos.forEach((v) => v.hashtags.forEach((t) => counts.set(t, (counts.get(t) || 0) + 1)));
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
+    $("#tags").innerHTML = top.map(([t]) => `<button data-tag="${esc(t)}" class="chip">#${esc(t)}</button>`).join("");
+    $("#tags").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-tag]");
+      if (b) { $("#q").value = "#" + b.dataset.tag; draw(); }
+    });
+
+    const draw = () => {
+      const q = $("#q").value.trim().toLowerCase().replace(/^#/, "");
+      const list = S.videos
+        .filter((v) => !q || v.caption.toLowerCase().includes(q) || v.username.toLowerCase().includes(q) || v.hashtags.some((h) => h.includes(q)))
+        .sort((a, b) => b.likeCount - a.likeCount);
+      $("#grid").innerHTML = list.map((v) => tileHtml(v)).join("");
+      $("#qstat").textContent = list.length ? (q ? `${list.length} results` : "Trending") : "No matches";
+    };
+    $("#q").addEventListener("input", draw);
+    draw();
+  }
+
+  // Comments and likes on the signed-in user's videos, newest first.
+  async function loadActivity(uid) {
+    const [c, l] = await Promise.all([
+      sb.from("comments").select("handle, text, created_at, user_id").eq("video_owner_id", uid).neq("user_id", uid).order("created_at", { ascending: false }).limit(50),
+      sb.from("reactions").select("user_id, created_at, videos!inner(owner_id)").eq("videos.owner_id", uid).eq("kind", "like").neq("user_id", uid).order("created_at", { ascending: false }).limit(50),
+    ]);
+    if (c.error) throw c.error;
+    if (l.error) throw l.error;
+    return [
+      ...c.data.filter((x) => !blocked.has(x.user_id)).map((x) => ({ t: Date.parse(x.created_at), html: `<b>@${esc(x.handle.replace("@", ""))}</b> commented: ${esc(x.text)}` })),
+      ...l.data.filter((x) => !blocked.has(x.user_id)).map((x) => ({ t: Date.parse(x.created_at), html: "Someone liked your video" })),
+    ].sort((a, b) => b.t - a.t).slice(0, 60);
+  }
+
+  function renderActivity() {
+    $("#view").innerHTML = `
+      <section class="h-full overflow-y-auto px-4 pb-24 pt-6">
+        <h2 class="mb-4 text-xl font-bold">Activity</h2>
+        <ul id="act" class="space-y-3"></ul>
+        <p id="actmsg" class="text-sm text-zinc-500"></p>
+      </section>`;
+    const uid = S.user.id;
+    const paint = async () => {
+      try {
+        const items = await loadActivity(uid);
+        $("#act").innerHTML = items.map((i) => `<li class="rounded-xl bg-zinc-900 p-3 text-sm">${i.html}</li>`).join("");
+        $("#actmsg").textContent = items.length ? "" : "No activity yet. Share your videos to get likes and comments.";
+      } catch (err) {
+        $("#actmsg").textContent = "Could not load activity: " + err.message;
+      }
+    };
+    paint();
+    S.activityChannel = sb
+      .channel("zt-activity")
+      .on("postgres_changes", { event: "*", schema: "public", table: "comments" }, paint)
+      .on("postgres_changes", { event: "*", schema: "public", table: "reactions" }, paint)
+      .subscribe();
+  }
+
+  async function renderProfile(ownerId) {
+    const own = ownerId === S.user.id;
+    $("#view").innerHTML = `
+      <section class="h-full overflow-y-auto px-4 pb-24 pt-6">
+        <div class="flex flex-col items-center gap-2">
+          <div id="pav" class="flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-zing-pink to-zing-cyan text-3xl font-extrabold">?</div>
+          <h2 id="pname" class="text-lg font-bold"></h2>
+          <p id="pstats" class="text-sm text-zinc-400">Loading…</p>
+        </div>
+        ${own ? `
+          <form id="hform" class="mt-5 flex gap-2">
+            <input id="hinput" maxlength="25" class="input" value="${esc(S.handle)}" aria-label="Your handle" />
+            <button class="btn-primary px-4" type="submit">Save</button>
+          </form>
+          <button id="logout" class="btn-ghost mt-3 w-full">Log out</button>
+          <button id="delete" class="btn-danger mt-3 w-full">Delete account</button>` : ""}
+        ${!own ? `<div class="mt-4 flex gap-2">
+          <button id="rep-user" class="btn-ghost flex-1">Report account</button>
+          <button id="blk-user" class="${blocked.has(ownerId) ? "btn-ghost" : "btn-danger"} flex-1">${blocked.has(ownerId) ? "Unblock" : "Block"}</button>
+        </div>` : ""}
+        <div id="pgrid" class="mt-6 grid grid-cols-3 gap-1"></div>
+      </section>`;
+
+    if (own) {
+      $("#hform").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const handle = cleanHandle($("#hinput").value);
+        if (!handle) return toast("Use letters, numbers, _ or .");
+        const { error } = await sb.from("profiles").update({ handle }).eq("id", S.user.id);
+        if (error) return toast("Could not save: " + error.message);
+        S.handle = handle;
+        toast("Name updated");
+        renderProfile(S.user.id);
+      });
+      $("#logout").addEventListener("click", () => sb.auth.signOut());
+
+      // Two taps, so a stray tap cannot delete anything.
+      let armed = false;
+      $("#delete").addEventListener("click", async (e) => {
+        const btn = e.currentTarget;
+        if (!armed) {
+          armed = true;
+          btn.textContent = "Tap again to delete everything";
+          return;
+        }
+        btn.disabled = true;
+        // Files first (the Storage API applies the folder policy), then rows and the auth account.
+        const { data: files, error: listErr } = await sb.rpc("my_storage_paths");
+        if (listErr) { btn.disabled = false; return toast("Could not delete: " + listErr.message); }
+        const paths = (files || []).map((f) => f.name);
+        if (paths.length) {
+          const { error: rmErr } = await sb.storage.from(BUCKET).remove(paths);
+          if (rmErr) { btn.disabled = false; return toast("Could not delete files: " + rmErr.message); }
+        }
+        const { error } = await sb.rpc("delete_my_account");
+        if (error) { btn.disabled = false; return toast("Could not delete: " + error.message); }
+        await sb.auth.signOut();
+        toast("Account deleted");
+      });
+    }
+
+    if (!own) {
+      $("#rep-user").addEventListener("click", () => openReport("user", ownerId, ownerId, "account"));
+      $("#blk-user").addEventListener("click", async () => {
+        await toggleBlock(ownerId);
+        renderProfile(ownerId);
+      });
+    }
+
+    let vids = [];
+    try {
+      vids = (await fetchVideos(ownerId)).videos;
+    } catch (err) {
+      toast("Could not load posts: " + err.message);
+    }
+    if (S.view !== "profile") return;
+
+    const name = own ? S.handle : "@" + (vids[0]?.username || "creator");
+    $("#pname").textContent = name;
+    $("#pav").textContent = name.replace("@", "").charAt(0).toUpperCase() || "?";
+    const likes = vids.reduce((s, v) => s + v.likeCount, 0);
+    const views = vids.reduce((s, v) => s + v.viewCount, 0);
+    $("#pstats").textContent = `${vids.length} videos · ${fmt(likes)} likes · ${fmt(views)} views`;
+    $("#pgrid").innerHTML = vids.length
+      ? vids.map((v) => tileHtml(v, "▶", v.viewCount)).join("")
+      : `<p class="col-span-3 text-center text-sm text-zinc-500">${own ? "No videos yet. Tap + to post your first one." : "No videos yet."}</p>`;
+  }
+
+  // ============================ EVENTS ============================
+  $("#nav").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-nav]");
+    if (!b) return;
+    if (b.dataset.nav === "upload") return openUpload();
+    go(b.dataset.nav);
+  });
+
+  $("#view").addEventListener("click", (e) => {
+    const slide = e.target.closest(".slide");
+    const act = e.target.closest("[data-act]");
+    if (slide && act) {
+      const id = slide.dataset.id;
+      const v = S.videos.find((x) => x.id === id);
+      switch (act.dataset.act) {
+        case "like": return toggleLike(id);
+        case "comment": return openComments(id);
+        case "share": return shareVideo(id);
+        case "more": return openMore(id);
+        case "profile": return v && go("profile", { ownerId: v.ownerId });
+      }
+    }
+    if (slide && e.target.closest('[data-role="media"]')) {
+      const vid = slide.querySelector("video");
+      vid.paused ? vid.play().catch(() => {}) : vid.pause();
+      return;
+    }
+    const open = e.target.closest("[data-open]");
+    if (open) return go("home", { focusId: open.dataset.open });
+    if (e.target.closest('[data-action="upload"]')) return openUpload();
+  });
+
+  // Pause everything when the tab or app goes to the background.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) document.querySelectorAll("#view video").forEach((v) => v.pause());
+  });
+
+  renderNav();
+  paintAuthTabs();
+</script>
+</body>
+</html>

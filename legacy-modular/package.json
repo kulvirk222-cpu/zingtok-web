@@ -1,0 +1,22 @@
+{
+  "name": "zingtok",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ZingTok short-video app (Capacitor Android build)",
+  "scripts": {
+    "build:web": "node scripts/build-web.mjs",
+    "cap:sync": "npm run build:web && npx cap sync android",
+    "cap:open": "npx cap open android",
+    "assets": "npx @capacitor/assets generate --android --iconBackgroundColor '#FF2E88' --splashBackgroundColor '#7B2FF7'"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/app": "^6.0.1",
+    "@capacitor/browser": "^6.0.2",
+    "@capacitor/core": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^6.1.2"
+  }
+}

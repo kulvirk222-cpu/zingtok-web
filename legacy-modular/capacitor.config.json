@@ -1,0 +1,8 @@
+{
+  "appId": "com.zingtok.app",
+  "appName": "ZingTok",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}

@@ -1,0 +1,24 @@
+# Keeps the Supabase free-tier project from pausing during idle periods.
+# One tiny read of a single health row every 3 days. Needs two repo secrets:
+#   SUPABASE_URL and SUPABASE_ANON_KEY (Settings > Secrets and variables > Actions)
+name: Supabase keep-alive
+
+on:
+  schedule:
+    - cron: '0 9 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read health row
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          response=$(curl -fsS "$SUPABASE_URL/rest/v1/zt_health?id=eq.1&select=id,pinged_at" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY")
+          echo "Keep-alive OK: $response"

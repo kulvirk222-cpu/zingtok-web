@@ -1,0 +1,53 @@
+# ZingTok gateway. Deploy with:  cd worker && npx wrangler deploy
+name = "zingtok-gateway"
+main = "src/index.js"
+compatibility_date = "2024-09-01"
+
+# Cloudflare R2 bucket for videos (only used if the R2 route is enabled).
+[[r2_buckets]]
+binding = "VIDEOS"
+bucket_name = "zingtok-videos"
+
+# ---- Non-secret settings (fill in the ones for the services you use) ----
+[vars]
+SUPABASE_URL = "https://YOUR-PROJECT.supabase.co"        # required for sign-in checks
+SUPABASE_ANON_KEY = "YOUR-ANON-KEY"                       # public anon key
+ALLOWED_ORIGINS = "https://localhost,http://localhost:8080"
+
+# Cloudflare R2
+R2_PUBLIC_URL = "https://YOUR-R2-PUBLIC-DOMAIN"
+# Bunny.net Storage
+BUNNY_STORAGE_ZONE = "zingtok-storage"
+BUNNY_PULL_URL = "https://zingtok.b-cdn.net"
+# Cloudflare Stream
+CF_ACCOUNT_ID = "YOUR-CLOUDFLARE-ACCOUNT-ID"
+CF_STREAM_CUSTOMER_CODE = "YOUR-STREAM-CUSTOMER-CODE"
+# Backblaze B2
+B2_BUCKET_ID = "YOUR-B2-BUCKET-ID"
+B2_BUCKET_NAME = "zingtok-videos"
+# ImageKit public key (also set in src/config.js)
+IMAGEKIT_PUBLIC_KEY = "public_xxxxxxxx"
+# Mux
+MUX_CORS_ORIGIN = "https://localhost"
+
+# Database engines (hosts and URLs only; passwords are secrets below)
+NEON_SQL_HOST = "ep-xyz.us-east-2.aws.neon.tech"
+TURSO_URL = "https://zingtok-yourname.turso.io"
+COUCH_URL = "https://your-couch-host.example.com"
+COUCH_DB = "zingtok"
+NEO4J_HTTP_URL = "https://your-neo4j-host.example.com/db/neo4j/tx/commit"
+
+# ---- Secrets: set each with  npx wrangler secret put NAME  (never put these in this file) ----
+#   CF_STREAM_TOKEN          Cloudflare API token with Stream edit permission
+#   BUNNY_ACCESS_KEY         Bunny storage zone password
+#   B2_KEY_ID                Backblaze application key id
+#   B2_APP_KEY               Backblaze application key
+#   IMAGEKIT_PRIVATE_KEY     ImageKit private key
+#   MUX_TOKEN_ID             Mux access token id
+#   MUX_TOKEN_SECRET         Mux access token secret
+#   NEON_CONNECTION_STRING   Neon connection string (postgres://...)
+#   TURSO_TOKEN              Turso auth token
+#   COUCH_USER               CouchDB username
+#   COUCH_PASSWORD           CouchDB password
+#   NEO4J_USER               Neo4j username
+#   NEO4J_PASSWORD           Neo4j password
