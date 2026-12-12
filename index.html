@@ -1018,6 +1018,435 @@
     paintChips();
   }
 
+  // ============================ LIVE (step D) ============================
+  // LiveKit carries the video. Chat, hearts and gifts travel on the same room as data messages.
+  // Points live in the database: gifts and time extensions are single atomic calls.
+  const LIVE_FREE_MIN = 30;
+  const GIFTS = [["Rose", 1, "🌹"], ["Star", 5, "⭐"], ["Crown", 20, "👑"]];
+  let LK = null;        // livekit-client, loaded on first use
+  let liveRoom = null;  // the connected room
+  let liveState = null; // { id, role, hostId, expiresAt, timer, facing, tiles }
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  document.head.insertAdjacentHTML("beforeend", "<style>@keyframes zfloat{from{transform:translateY(0) scale(.8);opacity:1}to{transform:translateY(-60vh) scale(1.3);opacity:0}}</style>");
+
+  async function loadLiveKit() {
+    if (!LK) LK = await import("https://cdn.jsdelivr.net/npm/livekit-client@2.5.0/+esm");
+    return LK;
+  }
+
+  async function liveToken(sessionId, role) {
+    const { data } = await sb.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) throw new Error("Sign in first.");
+    const r = await fetch("/api/livekit-token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ session: sessionId, role }),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.error || "Could not join the live");
+    return body;
+  }
+
+  const sendData = (msg) => liveRoom && liveRoom.localParticipant.publishData(enc.encode(JSON.stringify(msg)), { reliable: true });
+
+  // Sheets opened from inside a live must sit above the live screen.
+  function openSheetOverLive(html) {
+    openSheet(html);
+    $("#sheet").style.zIndex = "80";
+  }
+
+  function openGoLive() {
+    if (!S.user) return toast("Sign in first");
+    openSheet(`
+      <div class="flex flex-col gap-3 p-4">
+        <div class="flex items-center justify-between"><b class="text-lg">Go live</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
+        <input id="gl-title" maxlength="100" class="input" placeholder="Title of your live" />
+        <p class="text-sm text-zinc-400">Your first ${LIVE_FREE_MIN} minutes are free. After that, add time with points (10 points for every 30 minutes).</p>
+        <p id="gl-msg" class="min-h-5 text-sm text-zinc-400"></p>
+        <button id="gl-start" class="btn-primary">Start live</button>
+      </div>`);
+    $("#gl-start").addEventListener("click", async () => {
+      const btn = $("#gl-start");
+      btn.disabled = true;
+      const { data, error } = await sb.rpc("start_live", { p_title: $("#gl-title").value });
+      if (error) { $("#gl-msg").textContent = error.message; btn.disabled = false; return; }
+      closeSheet();
+      openLiveRoom(data, "host");
+    });
+  }
+
+  // One LiveKit connection. Hosts and accepted co-hosts publish camera and microphone.
+  async function connectRoom(info, role) {
+    const room = new LK.Room({ adaptiveStream: true, dynacast: true });
+    liveRoom = room;
+    room
+      .on(LK.RoomEvent.TrackSubscribed, (track, pub, participant) => {
+        if (track.kind === "video") addTile(participant.identity, participant.name || "Guest", track);
+        else track.attach();
+      })
+      .on(LK.RoomEvent.TrackUnsubscribed, (track, pub, participant) => {
+        if (track.kind === "video") removeTile(participant.identity);
+        track.detach();
+      })
+      .on(LK.RoomEvent.ParticipantConnected, updateViewers)
+      .on(LK.RoomEvent.ParticipantDisconnected, (p) => { removeTile(p.identity); updateViewers(); })
+      .on(LK.RoomEvent.DataReceived, (payload, participant) => {
+        let m;
+        try { m = JSON.parse(dec.decode(payload)); } catch { return; }
+        handleLiveMessage(m, participant);
+      })
+      .on(LK.RoomEvent.Disconnected, () => { if (liveState && liveState.open) closeLive("The live connection ended."); });
+    await room.connect(info.url, info.token);
+    if (role !== "viewer" && info.canPublish) {
+      await room.localParticipant.enableCameraAndMicrophone();
+      const pub = room.localParticipant.getTrackPublication(LK.Track.Source.Camera);
+      if (pub && pub.track) addTile(S.user.id, "You", pub.track);
+    }
+    updateViewers();
+  }
+
+  async function openLiveRoom(sessionId, role) {
+    let info;
+    try {
+      await loadLiveKit();
+      info = await liveToken(sessionId, role);
+    } catch (err) {
+      return toast(err.message);
+    }
+    closeLive(null, true);
+    liveState = { id: sessionId, role, hostId: info.hostId, expiresAt: Number(info.expiresAt), timer: null, facing: "user", tiles: new Map(), open: true };
+    const overlay = document.createElement("section");
+    overlay.id = "live";
+    overlay.className = "absolute inset-0 z-[70] flex flex-col bg-black text-white";
+    overlay.innerHTML = `
+      <div class="relative flex-1 overflow-hidden">
+        <div id="lv-grid" class="absolute inset-0 grid grid-cols-1 gap-1 bg-black"></div>
+        <div class="absolute left-3 right-3 top-3 z-10 flex items-center justify-between">
+          <div class="flex items-center gap-2 text-xs">
+            <span class="rounded bg-zing-pink px-2 py-0.5 font-bold">LIVE</span>
+            <span id="lv-views" class="rounded bg-black/50 px-2 py-0.5">0 watching</span>
+            <span id="lv-time" class="rounded bg-black/50 px-2 py-0.5"></span>
+          </div>
+          <button id="lv-close" class="rounded-full bg-black/60 px-3 py-1 text-sm font-bold">${role === "host" ? "End live" : "Leave"}</button>
+        </div>
+        <div id="lv-extend" class="hidden absolute left-3 right-3 top-14 z-20 flex items-center justify-between rounded-xl bg-white p-3 text-zinc-900">
+          <span class="text-sm">Your live time is ending. Add 30 minutes for 10 points?</span>
+          <button id="lv-extend-btn" class="btn-primary px-3 py-1 text-sm">Add time</button>
+        </div>
+        <div id="lv-invite" class="hidden absolute left-3 right-3 top-14 z-20 rounded-xl bg-white p-3 text-zinc-900"></div>
+        <div id="lv-hearts" class="pointer-events-none absolute inset-0 z-10 overflow-hidden"></div>
+        <div id="lv-chat" class="absolute bottom-2 left-3 z-10 flex max-h-[32%] w-[70%] flex-col justify-end gap-1 overflow-hidden text-sm"></div>
+      </div>
+      <div class="flex items-center gap-2 p-3">
+        <input id="lv-msg" maxlength="200" class="flex-1 rounded-full bg-white/15 px-4 py-2 text-sm text-white outline-none" placeholder="Say something" />
+        <button id="lv-heart" class="rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send heart">❤️</button>
+        <button id="lv-gift" class="rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send gift">🎁</button>
+        ${role === "viewer" ? "" : `<button id="lv-mute" class="rounded-full bg-white/15 px-3 py-2 text-sm">Mute</button>
+        <button id="lv-flip" class="rounded-full bg-white/15 px-3 py-2 text-sm">Flip</button>`}
+        ${role === "host" ? `<button id="lv-add" class="rounded-full bg-zing-pink px-3 py-2 text-sm font-bold">+ Add</button>` : ""}
+      </div>`;
+    $("#app").appendChild(overlay);
+
+    overlay.querySelector("#lv-close").addEventListener("click", () => leaveLive());
+    overlay.querySelector("#lv-heart").addEventListener("click", () => {
+      sendData({ t: "heart" });
+      floatHeart("❤️");
+    });
+    overlay.querySelector("#lv-gift").addEventListener("click", openGiftSheet);
+    overlay.querySelector("#lv-msg").addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      const text = e.currentTarget.value.trim();
+      if (!text) return;
+      e.currentTarget.value = "";
+      const name = S.handle;
+      sendData({ t: "chat", name, text });
+      chatLine(name, text);
+    });
+    overlay.querySelector("#lv-mute")?.addEventListener("click", async (e) => {
+      const on = liveRoom.localParticipant.isMicrophoneEnabled;
+      await liveRoom.localParticipant.setMicrophoneEnabled(!on);
+      e.currentTarget.textContent = on ? "Unmute" : "Mute";
+    });
+    overlay.querySelector("#lv-flip")?.addEventListener("click", async () => {
+      const pub = liveRoom.localParticipant.getTrackPublication(LK.Track.Source.Camera);
+      if (!pub || !pub.track) return toast("Camera is not on");
+      liveState.facing = liveState.facing === "user" ? "environment" : "user";
+      await pub.track.restartTrack({ facingMode: liveState.facing });
+    });
+    overlay.querySelector("#lv-add")?.addEventListener("click", openAddSheet);
+    overlay.querySelector("#lv-extend-btn")?.addEventListener("click", extendLive);
+
+    try {
+      await connectRoom(info, role);
+    } catch (err) {
+      closeLive("Could not connect: " + err.message, true);
+      return;
+    }
+    liveState.timer = setInterval(tickTimer, 1000);
+    tickTimer();
+    if (role === "host") toast("You are live");
+  }
+
+  // Changes the grid layout: 1 full, 2 split, 3 and 4 as a 2x2 grid.
+  function layoutGrid() {
+    const grid = $("#lv-grid");
+    if (!grid) return;
+    const n = liveState.tiles.size;
+    grid.className = "absolute inset-0 grid gap-1 bg-black " + (n <= 1 ? "grid-cols-1" : n === 2 ? "grid-cols-1 grid-rows-2" : "grid-cols-2 grid-rows-2");
+  }
+
+  function addTile(identity, name, track) {
+    if (!liveState) return;
+    const grid = $("#lv-grid");
+    let tile = liveState.tiles.get(identity);
+    if (!tile) {
+      if (liveState.tiles.size >= 4) return;
+      const el = document.createElement("div");
+      el.className = "relative overflow-hidden bg-zinc-900";
+      el.innerHTML = `<video autoplay playsinline muted class="h-full w-full object-cover"></video>
+        <span class="absolute bottom-2 left-2 rounded bg-black/50 px-2 py-0.5 text-xs">${esc(name)}</span>`;
+      grid.appendChild(el);
+      tile = el;
+      liveState.tiles.set(identity, el);
+    }
+    track.attach(tile.querySelector("video"));
+    layoutGrid();
+  }
+
+  function removeTile(identity) {
+    if (!liveState) return;
+    const tile = liveState.tiles.get(identity);
+    if (!tile) return;
+    tile.remove();
+    liveState.tiles.delete(identity);
+    layoutGrid();
+  }
+
+  function updateViewers() {
+    if (!liveRoom || !$("#lv-views")) return;
+    const n = liveRoom.remoteParticipants.size;
+    $("#lv-views").textContent = `${fmt(n)} watching`;
+  }
+
+  function chatLine(name, text) {
+    const box = $("#lv-chat");
+    if (!box) return;
+    const p = document.createElement("p");
+    p.className = "rounded-lg bg-black/40 px-2 py-1";
+    p.innerHTML = `<b>${esc(name)}</b> ${esc(text)}`;
+    box.appendChild(p);
+    while (box.children.length > 40) box.firstChild.remove();
+  }
+
+  function floatHeart(emoji) {
+    const host = $("#lv-hearts");
+    if (!host) return;
+    const d = document.createElement("div");
+    d.textContent = emoji;
+    d.className = "absolute bottom-24 text-3xl";
+    d.style.left = 55 + Math.random() * 35 + "%";
+    d.style.animation = "zfloat 2.2s ease-out forwards";
+    host.appendChild(d);
+    setTimeout(() => d.remove(), 2300);
+  }
+
+  async function handleLiveMessage(m, participant) {
+    const me = S.user.id;
+    if (m.t === "chat") return chatLine(m.name || "viewer", m.text || "");
+    if (m.t === "heart") return floatHeart("❤️");
+    if (m.t === "gift") {
+      floatHeart(m.emoji || "🎁");
+      return chatLine(m.name || "viewer", "sent a " + (m.gift || "gift"));
+    }
+    if (m.t === "end") return closeLive("The host ended the live.");
+    if (m.t === "invite" && m.to === me && liveState.role === "viewer") return showInvite(m);
+    if (m.t === "remove" && m.to === me && liveState.role === "guest") {
+      toast("The host removed you from the co-host spot");
+      return reconnectAs("viewer");
+    }
+  }
+
+  function showInvite(m) {
+    const box = $("#lv-invite");
+    box.classList.remove("hidden");
+    box.innerHTML = `<p class="text-sm font-bold">Co-host invite</p>
+      <p class="mb-2 text-sm">${esc(m.name || "The host")} invites you to join live with them.</p>
+      <div class="flex gap-2"><button id="inv-yes" class="btn-primary flex-1 py-2 text-sm">Accept</button><button id="inv-no" class="btn-ghost flex-1 py-2 text-sm">Decline</button></div>`;
+    $("#inv-yes").addEventListener("click", async () => {
+      box.classList.add("hidden");
+      const { error } = await sb.rpc("respond_guest", { p_session: liveState.id, p_accept: true });
+      if (error) return toast(error.message);
+      reconnectAs("guest");
+    });
+    $("#inv-no").addEventListener("click", async () => {
+      box.classList.add("hidden");
+      await sb.rpc("respond_guest", { p_session: liveState.id, p_accept: false });
+    });
+  }
+
+  // Reconnects with a new role (viewer -> guest when accepting, guest -> viewer when removed).
+  async function reconnectAs(role) {
+    if (!liveState) return;
+    try {
+      const old = liveRoom;
+      liveRoom = null;
+      if (old) await old.disconnect();
+      liveState.tiles.forEach((el) => el.remove());
+      liveState.tiles.clear();
+      layoutGrid();
+      liveState.role = role;
+      const info = await liveToken(liveState.id, role);
+      await connectRoom(info, role);
+      toast(role === "guest" ? "You are a co-host now" : "You are watching");
+    } catch (err) {
+      closeLive("Could not reconnect: " + err.message, true);
+    }
+  }
+
+  function openAddSheet() {
+    openSheetOverLive(`
+      <div class="flex max-h-[80dvh] flex-col gap-3 overflow-y-auto p-4 text-zinc-100">
+        <div class="flex items-center justify-between"><b class="text-lg">Co-host (up to 3 guests)</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
+        <div class="flex gap-2"><input id="ad-handle" class="input" placeholder="@username" /><button id="ad-invite" class="btn-primary px-4">Invite</button></div>
+        <p id="ad-msg" class="min-h-5 text-sm text-zinc-400"></p>
+        <p class="text-sm font-bold">People on the live</p>
+        <div id="ad-list" class="space-y-2"></div>
+      </div>`);
+    const refresh = async () => {
+      const { data } = await sb.from("live_guests").select("user_id, status").eq("session_id", liveState.id).neq("status", "left");
+      const ids = (data || []).map((g) => g.user_id);
+      let names = {};
+      if (ids.length) {
+        const { data: ps } = await sb.from("profiles").select("id, handle").in("id", ids);
+        names = Object.fromEntries((ps || []).map((p) => [p.id, p.handle]));
+      }
+      $("#ad-list").innerHTML = (data || []).length
+        ? data.map((g) => `<div class="flex items-center justify-between rounded-xl bg-zinc-800 p-2 text-sm"><span>${esc(names[g.user_id] || "@guest")} <span class="text-zinc-400">(${g.status})</span></span><button data-remove="${esc(g.user_id)}" class="btn-danger px-3 py-1 text-xs">Remove</button></div>`).join("")
+        : `<p class="text-sm text-zinc-400">No co-hosts yet.</p>`;
+      $("#sheet-panel").querySelectorAll("[data-remove]").forEach((b) => b.addEventListener("click", async () => {
+        const { error } = await sb.rpc("remove_guest", { p_session: liveState.id, p_user: b.dataset.remove });
+        if (error) return ($("#ad-msg").textContent = error.message);
+        sendData({ t: "remove", to: b.dataset.remove });
+        refresh();
+      }));
+    };
+    $("#ad-invite").addEventListener("click", async () => {
+      const handle = cleanHandle($("#ad-handle").value);
+      if (!handle) return ($("#ad-msg").textContent = "Type a username.");
+      const { data: ps } = await sb.from("profiles").select("id, handle").eq("handle", handle).limit(1);
+      const person = ps && ps[0];
+      if (!person) return ($("#ad-msg").textContent = "No one has that username.");
+      const { error } = await sb.rpc("invite_guest", { p_session: liveState.id, p_user: person.id });
+      if (error) return ($("#ad-msg").textContent = error.message);
+      sendData({ t: "invite", to: person.id, name: S.handle });
+      $("#ad-msg").textContent = `Invite sent to ${handle}.`;
+      refresh();
+    });
+    refresh();
+  }
+
+  async function openGiftSheet() {
+    const { data: gs } = await sb.from("live_guests").select("user_id").eq("session_id", liveState.id).eq("status", "accepted");
+    const recips = [[liveState.hostId, "Host"], ...(gs || []).map((g) => [g.user_id, "Co-host"])]
+      .filter(([id]) => id !== S.user.id);
+    openSheetOverLive(`
+      <div class="flex flex-col gap-2 p-4 text-zinc-100">
+        <div class="flex items-center justify-between"><b class="text-lg">Send a gift</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
+        <p class="text-sm text-zinc-400">Your points: <span id="gift-bal">…</span></p>
+        <select id="gift-to" class="input">${recips.map(([id, label]) => `<option value="${esc(id)}">${label}</option>`).join("")}</select>
+        ${GIFTS.map(([n, c, e], i) => `<button data-gift="${i}" class="btn-ghost flex w-full items-center justify-between"><span>${e} ${n}</span><span>${c} points</span></button>`).join("")}
+        <p id="gift-msg" class="min-h-5 text-sm text-zinc-400"></p>
+      </div>`);
+    const { data: bal } = await sb.rpc("my_balance");
+    if ($("#gift-bal")) $("#gift-bal").textContent = fmt(bal ?? 0);
+    $("#sheet-panel").querySelectorAll("[data-gift]").forEach((b) => b.addEventListener("click", async () => {
+      const [name, cost, emoji] = GIFTS[Number(b.dataset.gift)];
+      b.disabled = true;
+      const { data: left, error } = await sb.rpc("send_gift", { p_session: liveState.id, p_to: $("#gift-to").value, p_amount: cost });
+      b.disabled = false;
+      if (error) return ($("#gift-msg").textContent = error.message);
+      if ($("#gift-bal")) $("#gift-bal").textContent = fmt(left);
+      sendData({ t: "gift", gift: name, emoji, name: S.handle });
+      floatHeart(emoji);
+      chatLine(S.handle, "sent a " + name);
+      closeSheet();
+      toast(`Sent ${name}`);
+    }));
+  }
+
+  async function extendLive() {
+    const btn = $("#lv-extend-btn");
+    btn.disabled = true;
+    const { data, error } = await sb.rpc("extend_live", { p_session: liveState.id, p_minutes: 30 });
+    btn.disabled = false;
+    if (error) return toast(error.message);
+    liveState.expiresAt = Number(data);
+    $("#lv-extend").classList.add("hidden");
+    toast("Added 30 minutes");
+  }
+
+  function tickTimer() {
+    if (!liveState || !$("#lv-time")) return;
+    const left = liveState.expiresAt - Date.now();
+    if (left <= 0) {
+      if (liveState.role === "host") {
+        $("#lv-time").textContent = "Time is up";
+        $("#lv-extend").classList.remove("hidden");
+        return;
+      }
+      return closeLive("This live has ended.");
+    }
+    const m = Math.floor(left / 60000);
+    const sec = Math.floor((left % 60000) / 1000);
+    $("#lv-time").textContent = `${m}:${String(sec).padStart(2, "0")} left`;
+    if (liveState.role === "host" && left < 5 * 60000) $("#lv-extend").classList.remove("hidden");
+  }
+
+  async function leaveLive() {
+    if (!liveState) return;
+    if (liveState.role === "host") {
+      if (!confirm("End this live for everyone?")) return;
+      await sendData({ t: "end" }).catch(() => {});
+      await sb.rpc("end_live", { p_session: liveState.id });
+      return closeLive("You ended the live.");
+    }
+    if (liveState.role === "guest") await sb.rpc("respond_guest", { p_session: liveState.id, p_accept: false });
+    closeLive(null);
+  }
+
+  // Closes the live screen. quiet=true hides the notice (used when a new live starts).
+  function closeLive(notice, quiet = false) {
+    if (liveState) {
+      liveState.open = false;
+      clearInterval(liveState.timer);
+    }
+    const room = liveRoom;
+    liveRoom = null;
+    if (room) room.disconnect().catch(() => {});
+    $("#live")?.remove();
+    liveState = null;
+    if (notice && !quiet) toast(notice);
+  }
+
+  // Live now: shown on the Find people page.
+  async function loadLiveNow() {
+    const box = $("#fp-live");
+    if (!box) return;
+    const { data } = await sb.from("live_sessions").select("id, host_id, title, expires_at")
+      .is("ended_at", null).gt("expires_at", Date.now()).order("started_at", { ascending: false }).limit(10);
+    const list = data || [];
+    if (!list.length) { box.innerHTML = ""; return; }
+    const { data: hs } = await sb.from("profiles").select("id, handle").in("id", list.map((l) => l.host_id));
+    const names = Object.fromEntries((hs || []).map((h) => [h.id, h.handle]));
+    box.innerHTML = `<p class="text-sm font-bold">Live now</p>` + list.map((l) =>
+      `<button data-join="${esc(l.id)}" class="flex w-full items-center justify-between rounded-xl bg-white p-3 text-left">
+        <span><b>${esc(names[l.host_id] || "@creator")}</b><br><span class="text-xs text-zinc-500">${esc(l.title || "Live")}</span></span>
+        <span class="rounded bg-zing-pink px-2 py-0.5 text-xs font-bold text-white">LIVE</span></button>`).join("");
+    box.querySelectorAll("[data-join]").forEach((b) => b.addEventListener("click", () => openLiveRoom(b.dataset.join, "viewer")));
+  }
+
   // ============================ REALTIME ============================
   let refreshTimer = null;
   const scheduleRefresh = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshFeed, 400); };
@@ -1435,9 +1864,11 @@
         <div class="flex items-center justify-between"><b class="text-lg">Create</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
         <button id="pm-story" class="btn-ghost w-full text-left">Story (shows for 24 hours)</button>
         <button id="pm-video" class="btn-ghost w-full text-left">Video or photo post</button>
+        <button id="pm-live" class="btn-ghost w-full text-left">Go live</button>
       </div>`);
     $("#pm-story").addEventListener("click", () => openUpload(true));
     $("#pm-video").addEventListener("click", () => openUpload(false));
+    $("#pm-live").addEventListener("click", openGoLive);
   }
 
   function setNav(view) {
@@ -1621,6 +2052,7 @@
     $("#view").innerHTML = `
       <section class="h-full space-y-4 overflow-y-auto px-4 pb-24 pt-6">
         <h2 class="text-xl font-bold">Find people</h2>
+        <div id="fp-live" class="space-y-2"></div>
         <input id="fp-q" type="search" placeholder="Search by name or username" class="input" />
         <button id="fp-invite" class="btn-ghost w-full py-2 text-sm">Invite friends (copy link)</button>
         <p id="fp-stat" class="text-sm font-bold">Suggested accounts</p>
@@ -1631,6 +2063,7 @@
       try { await navigator.clipboard.writeText(url); toast("Invite link copied"); } catch { toast(url); }
     });
 
+    loadLiveNow();
     let rel = await relationSets();
     const draw = async () => {
       const q = $("#fp-q").value.trim().replace(/^@/, "");
@@ -1963,6 +2396,7 @@
       ]],
       ["Creator", [
         ["Dashboard", () => { closeSheet(); go("dashboard"); }],
+        ["Points wallet", () => settingsPage("wallet")],
         ["Monetize", () => settingsPage("monetize")],
       ]],
       ["Support & about", [
@@ -2054,6 +2488,22 @@
       wireBack();
       $("#view") && document.querySelectorAll("[data-unblock]").forEach((b) =>
         b.addEventListener("click", async () => { await toggleBlock(b.dataset.unblock); settingsPage("blocked"); }));
+    }
+
+    if (name === "wallet") {
+      const { data: bal, error: bErr } = await sb.rpc("my_balance");
+      const { data: rows } = await sb.from("points_ledger").select("*").order("created_at", { ascending: false }).limit(30);
+      shell("Points wallet", `
+        <div class="rounded-xl bg-white p-4 text-sm">
+          <p class="text-zinc-500">Your points</p>
+          <p class="text-3xl font-extrabold">${bErr ? "–" : fmt(bal)}</p>
+          <p class="mt-2 text-xs text-zinc-500">Points are free. You start with 100. Use them to send gifts or add time to your live.</p>
+        </div>
+        <p class="text-sm font-bold">Recent activity</p>
+        ${(rows || []).length
+          ? rows.map((r) => `<div class="flex justify-between rounded-xl bg-white p-3 text-sm"><span>${esc(r.kind)}</span><span>${r.from_id === S.user.id ? "−" : "+"}${r.amount}</span></div>`).join("")
+          : `<p class="text-sm text-zinc-500">No activity yet.</p>`}`);
+      wireBack();
     }
 
     if (name === "monetize") {
