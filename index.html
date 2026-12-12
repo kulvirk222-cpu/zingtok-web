@@ -644,7 +644,7 @@
             <div id="se-pick" class="absolute inset-0 flex cursor-pointer items-center justify-center p-6 text-center text-sm text-zinc-500">Tap to choose a photo or video</div>
             <img id="se-img" alt="" class="hidden absolute inset-0 h-full w-full object-cover" />
             <video id="se-vid" class="hidden absolute inset-0 h-full w-full object-cover" playsinline loop muted></video>
-            <div id="se-layer" class="absolute inset-0 touch-none"></div>
+            <div id="se-layer" class="pointer-events-none absolute inset-0 touch-none"></div>
           </div>
           <input id="se-file" type="file" accept="video/mp4,video/webm,video/quicktime,image/jpeg,image/png" class="hidden" />
           <p id="se-msg" class="min-h-5 text-center text-sm text-zinc-500"></p>
@@ -687,8 +687,8 @@
       $("#se-layer").innerHTML = st.items.map((it, i) => {
         const ring = st.sel === i ? "outline outline-2 outline-white rounded-lg" : "";
         return it.kind === "text"
-          ? `<div data-i="${i}" class="se-item absolute -translate-x-1/2 -translate-y-1/2 cursor-move select-none whitespace-nowrap px-1 font-bold ${ring}" style="left:${it.x}%;top:${it.y}%;color:${it.color};font-size:${(it.size / 100) * stage().clientWidth}px;text-shadow:0 1px 3px rgba(0,0,0,.35)">${esc(it.text)}</div>`
-          : `<div data-i="${i}" class="se-item absolute -translate-x-1/2 -translate-y-1/2 cursor-move select-none leading-none ${ring}" style="left:${it.x}%;top:${it.y}%;font-size:${(it.size / 100) * stage().clientWidth}px">${it.emoji}</div>`;
+          ? `<div data-i="${i}" class="se-item pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 cursor-move select-none whitespace-nowrap px-1 font-bold ${ring}" style="left:${it.x}%;top:${it.y}%;color:${it.color};font-size:${(it.size / 100) * stage().clientWidth}px;text-shadow:0 1px 3px rgba(0,0,0,.35)">${esc(it.text)}</div>`
+          : `<div data-i="${i}" class="se-item pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 cursor-move select-none leading-none ${ring}" style="left:${it.x}%;top:${it.y}%;font-size:${(it.size / 100) * stage().clientWidth}px">${it.emoji}</div>`;
       }).join("");
       paintSelBar();
     };
@@ -1473,6 +1473,93 @@
     box.querySelectorAll("[data-join]").forEach((b) => b.addEventListener("click", () => openLiveRoom(b.dataset.join, "viewer")));
   }
 
+  // ============================ STORIES (24 hours) ============================
+  // A story is a post with story_until set. It shows for 24 hours, then it disappears from every view.
+  async function activeStoryOwners(ids) {
+    if (!ids.length) return new Set();
+    const { data } = await sb.from("videos").select("owner_id").gt("story_until", Date.now()).in("owner_id", ids).limit(500);
+    return new Set((data || []).map((r) => r.owner_id));
+  }
+
+  // Opens one person's active stories one after another. Photos show 5 seconds; videos play to the end.
+  async function openStoryViewer(ownerId) {
+    const { data, error } = await sb.from("videos").select("*").eq("owner_id", ownerId)
+      .gt("story_until", Date.now()).order("created_at", { ascending: true }).limit(50);
+    if (error) return toast("Could not load the story: " + error.message);
+    const items = (data || []).map((r) => normalize(r, null));
+    if (!items.length) return toast("No active story");
+
+    document.getElementById("storyview")?.remove();
+    const ov = document.createElement("section");
+    ov.id = "storyview";
+    ov.className = "absolute inset-0 z-[75] flex flex-col bg-black text-white";
+    ov.innerHTML = `
+      <div class="absolute left-2 right-2 top-2 z-20 flex gap-1" id="sv-bars"></div>
+      <div class="absolute left-3 top-6 z-20 flex items-center gap-2 text-sm font-bold">
+        <span>${esc(items[0].username ? "@" + items[0].username : "")}</span>
+        <span class="text-xs text-zinc-300" id="sv-when"></span>
+      </div>
+      <button id="sv-close" class="absolute right-3 top-6 z-20 rounded-full bg-black/50 px-3 py-1 text-sm">Close</button>
+      <div id="sv-media" class="absolute inset-0"></div>
+      <button id="sv-prev" class="absolute inset-y-0 left-0 z-10 w-1/3" aria-label="Previous"></button>
+      <button id="sv-next" class="absolute inset-y-0 right-0 z-10 w-2/3" aria-label="Next"></button>`;
+    $("#app").appendChild(ov);
+
+    let i = 0;
+    let timer = null;
+    const close = () => {
+      clearTimeout(timer);
+      ov.querySelectorAll("video").forEach((v) => v.pause());
+      ov.remove();
+    };
+    const show = () => {
+      clearTimeout(timer);
+      const it = items[i];
+      $("#sv-bars").innerHTML = items.map((_, k) => `<div class="h-1 flex-1 rounded ${k <= i ? "bg-white" : "bg-white/30"}"></div>`).join("");
+      $("#sv-when").textContent = new Date(it.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const media = $("#sv-media");
+      media.innerHTML = it.mediaType === "image"
+        ? `<img src="${esc(it.imageUrl)}" alt="" class="h-full w-full object-contain" />`
+        : `<video src="${esc(it.videoUrl)}" class="h-full w-full object-contain" playsinline autoplay></video>`;
+      const vid = media.querySelector("video");
+      if (vid) {
+        vid.muted = false;
+        vid.onended = next;
+        vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
+      } else {
+        timer = setTimeout(next, 5000);
+      }
+    };
+    const next = () => { if (i + 1 < items.length) { i++; show(); } else close(); };
+    const prev = () => { if (i > 0) { i--; show(); } };
+    $("#sv-close").addEventListener("click", close);
+    $("#sv-next").addEventListener("click", next);
+    $("#sv-prev").addEventListener("click", prev);
+    show();
+  }
+
+  // Story bubbles at the top of Inbox: people you follow who have an active story.
+  async function renderStoryBar() {
+    const box = $("#inbox-stories");
+    if (!box) return;
+    const rel = await relationSets();
+    const owners = await activeStoryOwners([...rel.following]);
+    let people = [];
+    if (owners.size) {
+      const { data } = await sb.from("profiles").select("id, handle, avatar_url").in("id", [...owners]);
+      people = (data || []).filter((p) => !blocked.has(p.id));
+    }
+    if (S.view !== "inbox") return;
+    box.innerHTML = people.length
+      ? people.map((p) => `<button data-story-owner="${esc(p.id)}" class="flex w-16 shrink-0 flex-col items-center gap-1 text-xs">
+          <span class="rounded-full p-[3px]" style="background:linear-gradient(45deg,#FE2C55,#FFD60A,#7B2FF7)">
+            <span class="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-zinc-200 font-bold text-zinc-700">${p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" class="h-full w-full object-cover" />` : esc((p.handle || "?").replace("@", "").charAt(0).toUpperCase())}</span>
+          </span>
+          <span class="w-full truncate text-center">${esc(p.handle)}</span></button>`).join("")
+      : `<p class="text-sm text-zinc-500">Stories from people you follow show here for 24 hours.</p>`;
+    box.querySelectorAll("[data-story-owner]").forEach((b) => b.addEventListener("click", () => openStoryViewer(b.dataset.storyOwner)));
+  }
+
   // ============================ REALTIME ============================
   let refreshTimer = null;
   const scheduleRefresh = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshFeed, 400); };
@@ -2037,6 +2124,7 @@
           <span class="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-zing-pink to-zing-cyan font-bold text-white">${esc(initial)}<span class="absolute -bottom-1 -right-1 rounded-full bg-zing-pink px-1.5 text-xs text-white">+</span></span>
           <span><span class="block font-bold">Your Story</span><span class="text-sm text-zinc-500">Share a moment for 24 hours</span></span>
         </button>
+        <div id="inbox-stories" class="flex gap-3 overflow-x-auto pb-1"></div>
         <div>
           <p class="mb-2 text-sm font-bold">Notifications</p>
           <ul id="act" class="space-y-3"></ul>
@@ -2055,6 +2143,7 @@
     $("#inbox-story").addEventListener("click", () => openUpload(true));
 
     renderActivityInto();
+    renderStoryBar();
     const rel = await relationSets();
 
     const { data: viewers, error } = await sb.rpc("profile_viewers", { p_days: 30 });
@@ -2172,7 +2261,7 @@
         </div>
 
         <div class="-mt-6 flex items-end gap-3 px-4">
-          <div class="relative shrink-0">
+          <div id="pring" class="relative shrink-0 rounded-full">
             <div class="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-2 border-black bg-gradient-to-br from-zing-pink to-zing-cyan text-3xl font-extrabold">
               ${prof.avatar_url ? `<img src="${esc(prof.avatar_url)}" alt="" class="h-full w-full object-cover" />` : esc(initial)}
             </div>
@@ -2250,6 +2339,15 @@
 
     const now = Date.now();
     const stories = vids.filter((v) => v.storyUntil > now);
+    const ring = $("#pring");
+    if (ring) {
+      if (stories.length) {
+        ring.style.padding = "3px";
+        ring.style.background = "linear-gradient(45deg,#FE2C55,#FFD60A,#7B2FF7)";
+        ring.style.cursor = "pointer";
+        ring.addEventListener("click", () => openStoryViewer(ownerId));
+      }
+    }
     const posts = vids.filter((v) => !v.storyUntil && !v.isPrivate);
     const privates = vids.filter((v) => !v.storyUntil && v.isPrivate);
     S.profileVideos = { posts, stories, privates };
