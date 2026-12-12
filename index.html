@@ -191,6 +191,11 @@
       subscribersOnly: !!row.subscribers_only,
       storyUntil: Number(row.story_until ?? 0),
       isPrivate: !!row.is_private,
+      commentsOff: !!row.comments_off,
+      hideLikes: !!row.hide_likes,
+      location: row.location || "",
+      tagged: row.tagged_users || [],
+      publishAt: Number(row.publish_at ?? 0),
       likeCount: Number(stats?.like_count ?? 0),
       commentCount: Number(stats?.comment_count ?? 0),
       viewCount: Number(row.view_count ?? 0),
@@ -204,7 +209,8 @@
     if (ownerId) q = q.eq("owner_id", ownerId);
     const { data, error } = await q;
     if (error) throw error;
-    const rows = data.filter((r) => !blocked.has(r.owner_id));
+    const now = Date.now();
+    const rows = data.filter((r) => !blocked.has(r.owner_id) && (!r.publish_at || r.publish_at <= now || r.owner_id === S.user.id));
     if (!rows.length) return { videos: [], mine: new Set() };
 
     const ids = rows.map((r) => r.id);
@@ -318,7 +324,7 @@
       id,
       owner_id: uid,
       handle: S.handle,
-      title: post.title || null,
+      title: null,
       caption: post.description,
       sound: "Original sound",
       tone: 0,
@@ -330,6 +336,11 @@
       subscribers_only: post.subscribersOnly,
       story_until: post.story ? Date.now() + 86400000 : null,
       is_private: !!post.private,
+      comments_off: !!post.commentsOff,
+      hide_likes: !!post.hideLikes,
+      location: post.location || null,
+      tagged_users: post.tagged || [],
+      publish_at: post.publishAt || null,
     });
     if (error) throw new Error("Saved the file, but not the post: " + error.message);
     return id;
@@ -711,6 +722,10 @@
   }
 
   // ============================ FEED ============================
+  function likeText(v) {
+    return v.hideLikes && v.ownerId !== S.user?.id ? "" : fmt(v.likeCount);
+  }
+
   function buildSlide(v) {
     const el = document.createElement("section");
     el.className = "slide relative overflow-hidden bg-zinc-900";
@@ -726,7 +741,11 @@
         ${v.subscribersOnly ? `<span class="mb-1 inline-block rounded-full bg-zing-violet px-2 py-0.5 text-[11px] font-bold">Subscribers only</span>` : ""}
         ${v.title ? `<p class="text-base font-bold drop-shadow">${esc(v.title)}</p>` : ""}
         <p class="text-sm font-semibold drop-shadow">@${esc(v.username)}</p>
-        <p class="mt-1 text-sm leading-snug drop-shadow">${esc(v.caption)}</p>
+        ${v.caption.length > 120
+          ? `<p class="mt-1 text-sm leading-snug drop-shadow"><span data-cap>${esc(v.caption.slice(0, 120))}…</span> <button data-more data-full="${esc(v.caption)}" class="font-bold underline">more</button></p>`
+          : `<p class="mt-1 text-sm leading-snug drop-shadow">${esc(v.caption)}</p>`}
+        ${v.location ? `<p class="mt-1 text-xs drop-shadow">📍 ${esc(v.location)}</p>` : ""}
+        ${v.tagged.length ? `<p class="mt-1 text-xs drop-shadow">with ${v.tagged.map((t) => "@" + esc(t)).join(" ")}</p>` : ""}
         <p class="mt-1 text-sm font-semibold text-zing-cyan">${v.hashtags.map((h) => "#" + esc(h)).join(" ")}</p>
         <p class="mt-2 flex items-center gap-2 text-xs text-zinc-200">
           <span class="disc inline-block h-5 w-5 rounded-full bg-gradient-to-br from-zing-pink to-zing-cyan"></span>Original sound
@@ -735,7 +754,7 @@
       <div class="absolute bottom-20 right-3 z-10 flex flex-col items-center gap-5">
         <button data-act="profile" class="flex h-12 w-12 items-center justify-center rounded-full border-2 border-white bg-zinc-700 text-lg font-bold" aria-label="Creator profile">${esc((v.username || "?").charAt(0).toUpperCase())}</button>
         <button data-act="like" class="like-btn flex flex-col items-center gap-1" aria-label="Like">
-          <span>${ICON.heart}</span><span data-count="like" class="text-xs font-bold">${fmt(v.likeCount)}</span>
+          <span>${ICON.heart}</span><span data-count="like" class="text-xs font-bold">${likeText(v)}</span>
         </button>
         <button data-act="comment" class="flex flex-col items-center gap-1" aria-label="Comments">
           <span>${ICON.comment}</span><span data-count="comment" class="text-xs font-bold">${fmt(v.commentCount)}</span>
@@ -755,7 +774,7 @@
   }
 
   function updateSlide(el, v) {
-    el.querySelector('[data-count="like"]').textContent = fmt(v.likeCount);
+    el.querySelector('[data-count="like"]').textContent = likeText(v);
     el.querySelector('[data-count="comment"]').textContent = fmt(v.commentCount);
     el.querySelector('[data-count="view"]').textContent = fmt(v.viewCount);
     el.querySelector(".like-btn").classList.toggle("liked", S.likedIds.has(v.id));
@@ -889,6 +908,7 @@
   function openComments(id) {
     const video = S.videos.find((v) => v.id === id);
     if (!video) return;
+    if (video.commentsOff && video.ownerId !== S.user.id) return toast("Comments are turned off for this post");
     openSheet(`
       <div class="flex h-[70dvh] flex-col">
         <div class="flex items-center justify-between border-b border-zinc-800 p-4">
@@ -977,81 +997,95 @@
     if (!S.user) return toast("Sign in first");
     if (story) return openStoryEditor();
     openSheet(`
-      <div class="flex max-h-[90dvh] flex-col gap-3 overflow-y-auto p-4">
-        <div class="flex items-center justify-between">
-          <b class="text-lg">${story ? "New story (shows for 24 hours)" : "New post"}</b>
-          <button data-close class="btn-ghost px-3 py-1">Close</button>
+      <div class="flex max-h-[92dvh] flex-col overflow-y-auto">
+        <div class="sticky top-0 flex items-center justify-between border-b border-pink-100 bg-white px-4 py-3">
+          <button data-close class="text-sm font-semibold text-zinc-500">Cancel</button>
+          <b class="text-base">New post</b>
+          <button id="v-post" class="text-sm font-bold text-zing-pink" disabled>Share</button>
         </div>
-        <label class="block cursor-pointer rounded-xl border-2 border-dashed border-zinc-700 p-6 text-center text-sm text-zinc-300">
-          Choose a video (MP4, WebM or MOV, up to ${MAX_SECONDS} s and ${MAX_BYTES / 1048576} MB) or a photo (JPEG or PNG, up to ${MAX_IMAGE_BYTES / 1048576} MB)
-          <input id="v-file" type="file" accept="video/mp4,video/webm,video/quicktime,image/jpeg,image/png" class="hidden" />
-        </label>
-        <video id="v-prev" class="hidden aspect-[9/16] max-h-[40dvh] w-full rounded-xl bg-black object-cover" playsinline muted loop controls></video>
-        <img id="v-img" alt="" class="hidden aspect-[9/16] max-h-[40dvh] w-full rounded-xl bg-black object-cover" />
-        <label class="text-xs text-zinc-400" for="v-title">Title</label>
-        <input id="v-title" maxlength="100" class="input" placeholder="Give your post a title" />
-        <label class="text-xs text-zinc-400" for="v-cap">Description</label>
-        <textarea id="v-cap" rows="3" maxlength="150" class="input" placeholder="Describe it. Add #hashtags"></textarea>
-        <label class="flex items-center gap-3 rounded-xl bg-zinc-800 p-3 text-sm">
-          <input id="v-subs" type="checkbox" class="h-5 w-5" />
-          <span><b>Subscribers only</b><br><span class="text-zinc-400">Only people who follow you can see this post.</span></span>
-        </label>
-        <label class="flex items-center gap-3 rounded-xl bg-zinc-800 p-3 text-sm">
-          <input id="v-private" type="checkbox" class="h-5 w-5" />
-          <span><b>Only me (private)</b><br><span class="text-zinc-400">Shows only in your Private tab.</span></span>
-        </label>
-        <div class="h-2 overflow-hidden rounded bg-zinc-800"><div id="v-bar" class="h-full w-0 bg-gradient-to-r from-zing-pink to-zing-cyan transition-all"></div></div>
-        <p id="v-msg" class="min-h-5 text-sm text-zinc-400"></p>
-        <button id="v-post" class="btn-primary" disabled>Post</button>
+        <div class="flex gap-3 p-4">
+          <div id="v-media" class="relative flex h-28 w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-pink-50 text-3xl text-zing-pink">+</div>
+          <textarea id="v-cap" rows="5" maxlength="2200" class="input min-h-[7rem] flex-1 resize-none" placeholder="Write a caption, article or story. Add #hashtags"></textarea>
+        </div>
+        <div class="flex gap-2 px-4 pb-3">
+          <label class="btn-ghost flex-1 cursor-pointer text-center text-sm">Gallery
+            <input id="v-file" type="file" accept="video/mp4,video/webm,video/quicktime,image/jpeg,image/png" class="hidden" />
+          </label>
+          <label class="btn-ghost flex-1 cursor-pointer text-center text-sm">Camera
+            <input id="v-cam" type="file" accept="video/*,image/*" capture="environment" class="hidden" />
+          </label>
+        </div>
+        <p id="v-msg" class="min-h-5 px-4 text-sm text-zinc-500"></p>
+        <div class="space-y-2 px-4 pb-6">
+          <input id="v-loc" maxlength="80" class="input" placeholder="Add location" />
+          <input id="v-tags" class="input" placeholder="Tag people (usernames, separated by spaces)" />
+          <input id="v-when" type="datetime-local" class="input" aria-label="Schedule" />
+          ${[
+            ["v-subs", "Subscribers only", "Only people who follow you can see this post."],
+            ["v-private", "Only me", "Shows only in your Private tab."],
+            ["v-nocomments", "Turn off comments", "Nobody can comment on this post."],
+            ["v-nolikes", "Hide like count", "Others will not see how many likes it has."],
+          ].map(([id, label, note]) => `
+            <label class="flex items-center justify-between gap-3 rounded-xl bg-white p-3 text-sm">
+              <span><b>${label}</b><br><span class="text-zinc-500">${note}</span></span>
+              <input id="${id}" type="checkbox" class="h-5 w-5" />
+            </label>`).join("")}
+          <p class="pt-2 text-xs text-zinc-500">Schedule: pick a time to publish later. Posts appear for everyone at that time.</p>
+        </div>
       </div>`);
 
     let file = null;
     const msg = (t) => ($("#v-msg").textContent = t);
-    $("#v-file").addEventListener("change", async (e) => {
-      const chosen = e.target.files?.[0];
-      if (!chosen) return;
+    const isImage = (f) => f.type.startsWith("image/");
+    const loadPreview = async (chosen) => {
       file = null;
       $("#v-post").disabled = true;
       msg("");
-      if (chosen.type.startsWith("image/")) {
+      if (isImage(chosen)) {
         if (chosen.type !== "image/jpeg" && chosen.type !== "image/png") return msg("Choose a JPEG or PNG photo.");
         if (chosen.size > MAX_IMAGE_BYTES) return msg(`Photo must be under ${MAX_IMAGE_BYTES / 1048576} MB.`);
-        const img = $("#v-img");
-        img.src = URL.createObjectURL(chosen);
-        img.classList.remove("hidden");
-        $("#v-prev").classList.add("hidden");
       } else {
         if (!VIDEO_TYPES.includes(chosen.type)) return msg("Choose an MP4, WebM or MOV video.");
         if (chosen.size > MAX_BYTES) return msg(`Video must be under ${MAX_BYTES / 1048576} MB.`);
         try {
           const seconds = await readDuration(chosen);
           if (seconds > MAX_SECONDS) return msg(`Video must be ${MAX_SECONDS} seconds or shorter.`);
-        } catch (err) {
-          return msg(err.message);
-        }
-        const prev = $("#v-prev");
-        prev.src = URL.createObjectURL(chosen);
-        prev.classList.remove("hidden");
-        $("#v-img").classList.add("hidden");
+        } catch (err) { return msg(err.message); }
       }
+      const url = URL.createObjectURL(chosen);
+      $("#v-media").innerHTML = isImage(chosen)
+        ? `<img src="${url}" alt="" class="h-full w-full object-cover" />`
+        : `<video src="${url}" class="h-full w-full object-cover" muted playsinline></video>`;
       file = chosen;
       $("#v-post").disabled = false;
-    });
+    };
+    $("#v-file").addEventListener("change", (e) => e.target.files?.[0] && loadPreview(e.target.files[0]));
+    $("#v-cam").addEventListener("change", (e) => e.target.files?.[0] && loadPreview(e.target.files[0]));
+    $("#v-media").addEventListener("click", () => $("#v-file").click());
 
     $("#v-post").addEventListener("click", async () => {
-      const title = $("#v-title").value.trim();
       const description = $("#v-cap").value.trim();
-      if (!file) return;
-      if (!title && !story) return msg("Add a title.");
+      if (!file) return msg("Choose a photo or video first.");
+      const tagged = $("#v-tags").value.split(/[ ,]+/).map((t) => t.replace(/^@/, "")).filter(Boolean).slice(0, 10);
+      const when = $("#v-when").value ? Date.parse($("#v-when").value) : 0;
+      if (when && when <= Date.now()) return msg("Pick a time in the future, or leave Schedule empty.");
       const btn = $("#v-post");
       btn.disabled = true;
-      msg("Uploading...");
+      msg("Sharing...");
       try {
-        const id = await publish(file, { title, description, subscribersOnly: $("#v-subs").checked, story, private: $("#v-private").checked }, (p) => {
-          $("#v-bar").style.width = `${Math.round(p * 100)}%`;
-        });
+        const id = await publish(file, {
+          description,
+          subscribersOnly: $("#v-subs").checked,
+          private: $("#v-private").checked,
+          commentsOff: $("#v-nocomments").checked,
+          hideLikes: $("#v-nolikes").checked,
+          location: $("#v-loc").value.trim(),
+          tagged,
+          publishAt: when || null,
+          story: false,
+        }, (p) => msg(`Sharing... ${Math.round(p * 100)}%`));
         closeSheet();
-        toast("Posted!");
+        toast(when ? "Scheduled" : "Posted!");
         S.focusId = id;
         go("home");
       } catch (err) {
@@ -1845,6 +1879,15 @@
         case "more": return openMore(id);
         case "profile": return v && go("profile", { ownerId: v.ownerId });
       }
+    }
+    const more = e.target.closest("[data-more]");
+    if (more) {
+      const span = more.parentElement.querySelector("[data-cap]");
+      const expanded = more.dataset.open === "1";
+      span.textContent = expanded ? more.dataset.full.slice(0, 120) + "…" : more.dataset.full;
+      more.textContent = expanded ? "more" : "less";
+      more.dataset.open = expanded ? "0" : "1";
+      return;
     }
     if (slide && e.target.closest('[data-role="media"]')) {
       const vid = slide.querySelector("video");
