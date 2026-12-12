@@ -68,6 +68,7 @@
       <input id="li-email" type="email" placeholder="Email" autocomplete="email" class="input" />
       <input id="li-password" type="password" placeholder="Password" autocomplete="current-password" class="input" />
       <button id="auth-login-submit" type="button" class="btn-primary">Log in</button>
+      <button id="auth-forgot" type="button" class="text-sm underline text-zinc-500">Forgot password?</button>
     </div>
 
     <div id="auth-signup-panel" class="hidden flex-col gap-3">
@@ -361,6 +362,7 @@
 
   // Deferred so Supabase calls are not made inside the auth callback.
   sb.auth.onAuthStateChange((_event, session) => {
+    if (_event === "PASSWORD_RECOVERY") setTimeout(openSetPassword, 0);
     const user = session?.user ?? null;
     const changed = (user?.id ?? null) !== (S.user?.id ?? null);
     S.user = user;
@@ -425,6 +427,14 @@
     if (!password) return setAuthMsg("Enter your password.");
     const { error } = await sb.auth.signInWithPassword({ email, password });
     if (error) setAuthMsg(/invalid login/i.test(error.message) ? "Email or password is wrong." : friendly(error));
+  });
+
+  // Forgot password: an email with a reset link. Opening the link lets the user choose a new password.
+  $("#auth-forgot").addEventListener("click", async () => {
+    const email = $("#li-email").value.trim();
+    if (!email.includes("@")) return setAuthMsg("Type your email above, then tap Forgot password.");
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    setAuthMsg(error ? friendly(error) : "Reset link sent. Open it on this phone to set a new password.");
   });
 
   // Create an account with email and password. The account opens straight away (Confirm email must be off).
@@ -499,6 +509,24 @@
       S.handle = handle;
       closeSheet();
       toast("Welcome to ZingTok!");
+    });
+  }
+
+  function openSetPassword() {
+    openSheet(`
+      <div class="flex flex-col gap-3 p-6">
+        <b class="text-lg">Set a new password</b>
+        <input id="np-pass" type="password" placeholder="New password (6+ characters)" autocomplete="new-password" class="input" />
+        <p id="np-msg" class="min-h-5 text-sm text-zinc-400"></p>
+        <button id="np-save" class="btn-primary">Save password</button>
+      </div>`);
+    $("#np-save").addEventListener("click", async () => {
+      const pw = $("#np-pass").value;
+      if (pw.length < 6) return ($("#np-msg").textContent = "Password must be at least 6 characters.");
+      const { error } = await sb.auth.updateUser({ password: pw });
+      if (error) return ($("#np-msg").textContent = error.message);
+      closeSheet();
+      toast("Password updated");
     });
   }
 
@@ -593,62 +621,222 @@
     });
   }
 
-  // ============================ STORY EDITOR (step 3) ============================
-  // Music, Aa, stickers, filters, crop and voice are shown as tools; their effects come later.
+  // ============================ STORY EDITOR (step B) ============================
+  // Photos are saved with the text, stickers, filter, look and crop included.
+  // Videos are shared as recorded; their text, stickers, music and voice play in the preview only.
+  const FILTERS = { None: "", Vivid: "saturate(1.4)", Mono: "grayscale(1)", Vintage: "sepia(0.45) contrast(0.95)", Bright: "brightness(1.15)" };
+  const LOOKS = { Original: "", Soft: "brightness(1.05) contrast(0.95)", Warm: "sepia(0.18) saturate(1.15)", Cool: "hue-rotate(15deg) saturate(1.05)" };
+  const STICKERS = ["❤️", "⭐", "🔥", "😂", "🎉", "🌸", "📍", "✨", "💯", "🎵"];
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
   function openStoryEditor() {
     if (!S.user) return toast("Sign in first");
-    const tools = ["Aa", "Sticker", "Filter", "Crop", "Voice"];
-    const looks = ["Original", "Soft", "Warm", "Cool"];
+    const st = { file: null, isImage: false, look: "Original", filter: "None", crop: true, items: [], sel: null, panel: null, audio: null, voiceUrl: null, rec: null, chunks: [] };
     openSheet(`
-      <div class="flex h-[88dvh] flex-col bg-gradient-to-b from-pink-200 via-violet-100 to-sky-200">
-        <div class="relative flex-1 overflow-hidden">
-          <div class="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-full bg-white/85 px-3 py-1 text-sm font-semibold">
-            <span>♫ Add music</span><button id="se-music-x" class="text-zinc-500" aria-label="Remove music">×</button>
+      <div class="flex h-[92dvh] flex-col bg-white">
+        <div class="flex items-center justify-between px-4 py-3">
+          <button data-close class="text-sm font-semibold text-zinc-500">Cancel</button>
+          <b>New story</b>
+          <button id="se-share" class="text-sm font-bold text-zing-pink" disabled>Your Story</button>
+        </div>
+        <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pb-4">
+          <div id="se-stage" class="relative mx-auto aspect-[9/16] w-full max-w-[240px] overflow-hidden rounded-2xl bg-pink-50">
+            <div id="se-pick" class="absolute inset-0 flex cursor-pointer items-center justify-center p-6 text-center text-sm text-zinc-500">Tap to choose a photo or video</div>
+            <img id="se-img" alt="" class="hidden absolute inset-0 h-full w-full object-cover" />
+            <video id="se-vid" class="hidden absolute inset-0 h-full w-full object-cover" playsinline loop muted></video>
+            <div id="se-layer" class="absolute inset-0 touch-none"></div>
           </div>
-          <button id="se-gear" class="absolute right-3 top-3 z-10 rounded-full bg-white/85 px-3 py-1 text-sm" aria-label="Story settings">⚙</button>
-          <div class="absolute right-3 top-16 z-10 flex flex-col gap-2">
-            ${tools.map((t) => `<button class="se-tool rounded-full bg-white/85 px-3 py-2 text-sm font-bold text-zinc-700">${t}</button>`).join("")}
-          </div>
-          <label id="se-drop" class="absolute inset-0 flex cursor-pointer items-center justify-center p-8 text-center text-zinc-700">Tap to choose a photo or video</label>
           <input id="se-file" type="file" accept="video/mp4,video/webm,video/quicktime,image/jpeg,image/png" class="hidden" />
-          <img id="se-img" alt="" class="hidden absolute inset-0 h-full w-full object-cover" />
-          <video id="se-vid" class="hidden absolute inset-0 h-full w-full object-cover" playsinline muted loop></video>
+          <p id="se-msg" class="min-h-5 text-center text-sm text-zinc-500"></p>
+          <div class="grid grid-cols-5 gap-2 text-center text-xs">
+            <button data-tool="aa" class="se-tool btn-ghost py-2">Aa</button>
+            <button data-tool="sticker" class="se-tool btn-ghost py-2">Sticker</button>
+            <button data-tool="crop" class="se-tool btn-ghost py-2">Crop</button>
+            <button data-tool="music" class="se-tool btn-ghost py-2">Music</button>
+            <button data-tool="voice" class="se-tool btn-ghost py-2">Voice</button>
+          </div>
+          <div id="se-panel"></div>
+          <div>
+            <p class="mb-1 text-xs font-bold text-zinc-500">Look</p>
+            <div id="se-looks" class="flex gap-2 overflow-x-auto"></div>
+          </div>
+          <div>
+            <p class="mb-1 text-xs font-bold text-zinc-500">Filter</p>
+            <div id="se-filters" class="flex gap-2 overflow-x-auto"></div>
+          </div>
+          <p id="se-note" class="text-xs text-zinc-500"></p>
         </div>
-        <div class="flex gap-2 overflow-x-auto p-3">
-          ${looks.map((l, i) => `<button class="se-look shrink-0 rounded-full bg-white px-3 py-1 text-sm ${i === 0 ? "font-bold text-zing-pink" : "text-zinc-600"}">${l}</button>`).join("")}
-        </div>
-        <div class="flex gap-2 p-3">
-          <button id="se-yours" class="btn-ghost flex-1 bg-white" disabled>Your Story</button>
-          <button id="se-next" class="btn-primary flex-1" disabled>Next</button>
-        </div>
-        <p id="se-msg" class="px-3 pb-3 text-sm text-zinc-700"></p>
       </div>`);
 
     const msg = (t) => ($("#se-msg").textContent = t);
-    document.querySelectorAll(".se-tool, #se-gear").forEach((b) =>
-      b.addEventListener("click", () => toast("This tool is coming in a later update.")));
-    $("#se-music-x").addEventListener("click", () => toast("Music needs a licensed song library. Coming later."));
-    document.querySelectorAll(".se-look").forEach((b) =>
-      b.addEventListener("click", () => {
-        document.querySelectorAll(".se-look").forEach((x) => { x.classList.toggle("font-bold", x === b); x.classList.toggle("text-zing-pink", x === b); x.classList.toggle("text-zinc-600", x !== b); });
-        toast("Looks are saved with the story later.");
-      }));
+    const note = (t) => ($("#se-note").textContent = t);
+    const stage = () => $("#se-stage");
 
-    let file = null;
-    $("#se-drop").addEventListener("click", () => $("#se-file").click());
+    const chips = (id, names, current, onPick) => {
+      $(id).innerHTML = names.map((n) => `<button data-v="${n}" class="shrink-0 rounded-full px-3 py-1 text-sm ${n === current ? "bg-zing-pink font-bold text-white" : "bg-white text-zinc-600 border border-pink-100"}">${n}</button>`).join("");
+      $(id).querySelectorAll("[data-v]").forEach((b) => b.addEventListener("click", () => onPick(b.dataset.v)));
+    };
+    const filterCss = () => [LOOKS[st.look], FILTERS[st.filter]].filter(Boolean).join(" ");
+    const paintMedia = () => {
+      const css = filterCss();
+      const fit = st.crop ? "cover" : "contain";
+      for (const el of [$("#se-img"), $("#se-vid")]) { el.style.filter = css; el.style.objectFit = fit; }
+    };
+    const paintLayer = () => {
+      $("#se-layer").innerHTML = st.items.map((it, i) => {
+        const ring = st.sel === i ? "outline outline-2 outline-white rounded-lg" : "";
+        return it.kind === "text"
+          ? `<div data-i="${i}" class="se-item absolute -translate-x-1/2 -translate-y-1/2 cursor-move select-none whitespace-nowrap px-1 font-bold ${ring}" style="left:${it.x}%;top:${it.y}%;color:${it.color};font-size:${(it.size / 100) * stage().clientWidth}px;text-shadow:0 1px 3px rgba(0,0,0,.35)">${esc(it.text)}</div>`
+          : `<div data-i="${i}" class="se-item absolute -translate-x-1/2 -translate-y-1/2 cursor-move select-none leading-none ${ring}" style="left:${it.x}%;top:${it.y}%;font-size:${(it.size / 100) * stage().clientWidth}px">${it.emoji}</div>`;
+      }).join("");
+    };
+    const paintChips = () => {
+      chips("#se-looks", Object.keys(LOOKS), st.look, (v) => { st.look = v; paintMedia(); paintChips(); });
+      chips("#se-filters", Object.keys(FILTERS), st.filter, (v) => { st.filter = v; paintMedia(); paintChips(); });
+    };
+
+    // Dragging text and stickers on the preview
+    let drag = null;
+    $("#se-layer").addEventListener("pointerdown", (e) => {
+      const el = e.target.closest(".se-item");
+      if (!el) { st.sel = null; paintLayer(); return; }
+      st.sel = Number(el.dataset.i);
+      drag = { i: st.sel };
+      el.setPointerCapture(e.pointerId);
+      paintLayer();
+    });
+    $("#se-layer").addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const r = stage().getBoundingClientRect();
+      const it = st.items[drag.i];
+      it.x = clamp(((e.clientX - r.left) / r.width) * 100, 0, 100);
+      it.y = clamp(((e.clientY - r.top) / r.height) * 100, 0, 100);
+      const el = $("#se-layer").querySelector(`[data-i="${drag.i}"]`);
+      if (el) { el.style.left = it.x + "%"; el.style.top = it.y + "%"; }
+    });
+    const endDrag = () => { drag = null; };
+    $("#se-layer").addEventListener("pointerup", endDrag);
+    $("#se-layer").addEventListener("pointercancel", endDrag);
+
+    const setPanel = (name) => {
+      st.panel = st.panel === name ? null : name;
+      document.querySelectorAll(".se-tool").forEach((b) => b.classList.toggle("bg-zing-pink", b.dataset.tool === st.panel));
+      document.querySelectorAll(".se-tool").forEach((b) => b.classList.toggle("text-white", b.dataset.tool === st.panel));
+      const panel = $("#se-panel");
+      if (!st.panel) { panel.innerHTML = ""; return; }
+      if (st.panel === "aa") {
+        panel.innerHTML = `
+          <div class="space-y-2 rounded-xl bg-pink-50 p-3">
+            <input id="se-text" maxlength="60" class="input" placeholder="Type your text" />
+            <div class="flex flex-wrap items-center gap-2 text-sm">
+              ${["#ffffff", "#000000", "#FE2C55", "#25F4EE", "#FFD60A"].map((c) => `<button data-color="${c}" class="h-7 w-7 rounded-full border-2 border-white shadow" style="background:${c}"></button>`).join("")}
+              ${[["S", 4], ["M", 6], ["L", 9]].map(([l, z]) => `<button data-size="${z}" class="rounded-full bg-white px-3 py-1 font-bold text-zinc-700">${l}</button>`).join("")}
+            </div>
+            <button id="se-add-text" class="btn-primary w-full py-2">Add text</button>
+          </div>`;
+        let color = "#ffffff", size = 6;
+        panel.querySelectorAll("[data-color]").forEach((b) => b.addEventListener("click", () => (color = b.dataset.color)));
+        panel.querySelectorAll("[data-size]").forEach((b) => b.addEventListener("click", () => (size = Number(b.dataset.size))));
+        $("#se-add-text").addEventListener("click", () => {
+          const text = $("#se-text").value.trim();
+          if (!text) return msg("Type some text first.");
+          st.items.push({ kind: "text", text, color, size, x: 50, y: 40 });
+          st.sel = st.items.length - 1;
+          $("#se-text").value = "";
+          paintLayer();
+        });
+      }
+      if (st.panel === "sticker") {
+        panel.innerHTML = `<div class="grid grid-cols-5 gap-2 rounded-xl bg-pink-50 p-3">${STICKERS.map((e) => `<button data-emoji="${e}" class="rounded-lg bg-white py-2 text-2xl">${e}</button>`).join("")}</div>`;
+        panel.querySelectorAll("[data-emoji]").forEach((b) => b.addEventListener("click", () => {
+          st.items.push({ kind: "sticker", emoji: b.dataset.emoji, size: 12, x: 50, y: 50 });
+          st.sel = st.items.length - 1;
+          paintLayer();
+        }));
+      }
+      if (st.panel === "crop") {
+        st.crop = !st.crop;
+        st.panel = null;
+        document.querySelectorAll(".se-tool").forEach((b) => b.classList.remove("bg-zing-pink", "text-white"));
+        paintMedia();
+        note(st.crop ? "Fill: the photo or video fills the story." : "Fit: the whole photo or video shows, with space around it.");
+      }
+      if (st.panel === "music") {
+        panel.innerHTML = `
+          <div class="space-y-2 rounded-xl bg-pink-50 p-3 text-sm">
+            <p class="text-zinc-600">Add a song from your phone. It plays while you preview. Songs are not saved with the story yet.</p>
+            <label class="btn-ghost block w-full cursor-pointer text-center">Choose audio file <input id="se-audio" type="file" accept="audio/*" class="hidden" /></label>
+            <button id="se-audio-stop" class="btn-ghost w-full">Stop music</button>
+          </div>`;
+        $("#se-audio").addEventListener("change", (e) => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          if (st.audio) st.audio.pause();
+          st.audio = new Audio(URL.createObjectURL(f));
+          st.audio.loop = true;
+          st.audio.play().catch(() => msg("Tap the preview to start the music."));
+        });
+        $("#se-audio-stop").addEventListener("click", () => { if (st.audio) st.audio.pause(); });
+      }
+      if (st.panel === "voice") {
+        panel.innerHTML = `
+          <div class="space-y-2 rounded-xl bg-pink-50 p-3 text-sm">
+            <p class="text-zinc-600">Record a voice line. It plays with the preview. Voice is not saved with the story yet.</p>
+            <button id="se-rec" class="btn-primary w-full">Start recording</button>
+            <button id="se-play" class="btn-ghost w-full" ${st.voiceUrl ? "" : "disabled"}>Play recording</button>
+          </div>`;
+        $("#se-rec").addEventListener("click", async () => {
+          const btn = $("#se-rec");
+          if (st.rec) { st.rec.stop(); st.rec = null; btn.textContent = "Start recording"; return; }
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            st.chunks = [];
+            const rec = new MediaRecorder(stream);
+            rec.ondataavailable = (ev) => st.chunks.push(ev.data);
+            rec.onstop = () => {
+              stream.getTracks().forEach((t) => t.stop());
+              st.voiceUrl = URL.createObjectURL(new Blob(st.chunks, { type: rec.mimeType || "audio/webm" }));
+              const play = $("#se-play");
+              if (play) play.disabled = false;
+            };
+            rec.start();
+            st.rec = rec;
+            btn.textContent = "Stop recording";
+          } catch {
+            msg("Microphone permission is needed to record.");
+          }
+        });
+        $("#se-play").addEventListener("click", () => { if (st.voiceUrl) new Audio(st.voiceUrl).play().catch(() => {}); });
+      }
+      if (st.panel === "aa" || st.panel === "sticker" || st.panel === "music" || st.panel === "voice") {
+        // a delete button for the selected text or sticker
+        panel.insertAdjacentHTML("beforeend", `<button id="se-del" class="btn-ghost mt-2 w-full">Remove selected text or sticker</button>`);
+        $("#se-del").addEventListener("click", () => {
+          if (st.sel === null) return msg("Tap a text or sticker on the preview first.");
+          st.items.splice(st.sel, 1);
+          st.sel = null;
+          paintLayer();
+        });
+      }
+    };
+    document.querySelectorAll(".se-tool").forEach((b) => b.addEventListener("click", () => setPanel(b.dataset.tool)));
+
+    // Choosing the photo or video
+    $("#se-pick").addEventListener("click", () => $("#se-file").click());
     $("#se-file").addEventListener("change", async (e) => {
       const chosen = e.target.files?.[0];
       if (!chosen) return;
-      file = null;
-      $("#se-yours").disabled = true;
-      $("#se-next").disabled = true;
+      st.file = null;
+      $("#se-share").disabled = true;
       msg("");
+      note("");
       if (chosen.type.startsWith("image/")) {
         if (chosen.type !== "image/jpeg" && chosen.type !== "image/png") return msg("Choose a JPEG or PNG photo.");
         if (chosen.size > MAX_IMAGE_BYTES) return msg(`Photo must be under ${MAX_IMAGE_BYTES / 1048576} MB.`);
         $("#se-img").src = URL.createObjectURL(chosen);
         $("#se-img").classList.remove("hidden");
         $("#se-vid").classList.add("hidden");
+        st.isImage = true;
       } else {
         if (!VIDEO_TYPES.includes(chosen.type)) return msg("Choose an MP4, WebM or MOV video.");
         if (chosen.size > MAX_BYTES) return msg(`Video must be under ${MAX_BYTES / 1048576} MB.`);
@@ -658,33 +846,78 @@
         } catch (err) { return msg(err.message); }
         $("#se-vid").src = URL.createObjectURL(chosen);
         $("#se-vid").classList.remove("hidden");
+        $("#se-vid").muted = false;
+        $("#se-vid").play().catch(() => {});
         $("#se-img").classList.add("hidden");
+        st.isImage = false;
+        note("Videos are shared as recorded. Text and stickers show in the preview only for videos.");
       }
-      $("#se-drop").classList.add("hidden");
-      file = chosen;
-      $("#se-yours").disabled = false;
-      $("#se-next").disabled = false;
+      $("#se-pick").classList.add("hidden");
+      st.file = chosen;
+      $("#se-share").disabled = false;
+      paintMedia();
+      paintLayer();
     });
 
-    const shareStory = async (btn) => {
-      if (!file) return;
-      $("#se-yours").disabled = true;
-      $("#se-next").disabled = true;
-      msg("Uploading...");
+    // Photos are drawn to a 9:16 canvas with text, stickers, look, filter and fit/fill.
+    const bakePhoto = () => new Promise((resolve, reject) => {
+      const img = $("#se-img");
+      const W = 1080, H = 1920;
+      const iw = img.naturalWidth, ih = img.naturalHeight;
+      const c = document.createElement("canvas");
+      c.width = W; c.height = H;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, W, H);
+      let s = st.crop ? Math.max(W / iw, H / ih) : Math.min(W / iw, H / ih);
+      const dw = iw * s, dh = ih * s;
+      ctx.filter = filterCss() || "none";
+      ctx.drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+      ctx.filter = "none";
+      for (const it of st.items) {
+        const x = (it.x / 100) * W, y = (it.y / 100) * H;
+        const px = (it.size / 100) * W;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        if (it.kind === "text") {
+          ctx.font = `700 ${px}px system-ui, sans-serif`;
+          ctx.fillStyle = it.color;
+          ctx.shadowColor = "rgba(0,0,0,0.35)";
+          ctx.shadowBlur = 8;
+          ctx.fillText(it.text, x, y);
+          ctx.shadowBlur = 0;
+        } else {
+          ctx.font = `${px}px system-ui, sans-serif`;
+          ctx.fillText(it.emoji, x, y);
+        }
+      }
+      c.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not prepare the photo."))), "image/jpeg", 0.9);
+    });
+
+    $("#se-share").addEventListener("click", async () => {
+      if (!st.file) return;
+      const btn = $("#se-share");
+      btn.disabled = true;
+      msg("Sharing...");
       try {
-        await publish(file, { title: "", description: "", subscribersOnly: false, private: false, story: true }, (p) => msg(`Uploading... ${Math.round(p * 100)}%`));
+        let toSend = st.file;
+        if (st.isImage) {
+          const blob = await bakePhoto();
+          toSend = new File([blob], "story.jpg", { type: "image/jpeg" });
+        }
+        await publish(toSend, { description: "", subscribersOnly: false, private: false, story: true }, (p) => msg(`Sharing... ${Math.round(p * 100)}%`));
+        if (st.audio) st.audio.pause();
         closeSheet();
         toast("Story posted for 24 hours");
         S.profileTab = "story";
         go("profile", { ownerId: S.user.id });
       } catch (err) {
         msg(err.message);
-        $("#se-yours").disabled = false;
-        $("#se-next").disabled = false;
+        btn.disabled = false;
       }
-    };
-    $("#se-yours").addEventListener("click", () => shareStory("yours"));
-    $("#se-next").addEventListener("click", () => shareStory("next"));
+    });
+
+    paintChips();
   }
 
   // ============================ REALTIME ============================
@@ -1096,7 +1329,7 @@
   }
 
   // ============================ SCREENS ============================
-  // The + button: Story, Video, or Live. Live is built in a later step.
+  // The + button: Story or Video/photo post.
   function openPlusMenu() {
     if (!S.user) return toast("Sign in first");
     openSheet(`
@@ -1104,11 +1337,9 @@
         <div class="flex items-center justify-between"><b class="text-lg">Create</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
         <button id="pm-story" class="btn-ghost w-full text-left">Story (shows for 24 hours)</button>
         <button id="pm-video" class="btn-ghost w-full text-left">Video or photo post</button>
-        <button id="pm-live" class="btn-ghost w-full text-left">Live (coming in a later step)</button>
       </div>`);
     $("#pm-story").addEventListener("click", () => openUpload(true));
     $("#pm-video").addEventListener("click", () => openUpload(false));
-    $("#pm-live").addEventListener("click", () => toast("Live streaming is the last step."));
   }
 
   function setNav(view) {
@@ -1293,17 +1524,10 @@
       <section class="h-full space-y-4 overflow-y-auto px-4 pb-24 pt-6">
         <h2 class="text-xl font-bold">Find people</h2>
         <input id="fp-q" type="search" placeholder="Search by name or username" class="input" />
-        <div class="grid grid-cols-3 gap-2 text-center text-xs">
-          <button id="fp-qr" class="btn-ghost py-2">Use QR code</button>
-          <button id="fp-invite" class="btn-ghost py-2">Invite friends</button>
-          <button id="fp-contacts" class="btn-ghost py-2">Contacts</button>
-        </div>
-        <p class="text-xs text-zinc-500">QR, contacts and Facebook need extra permissions. They come in a later update.</p>
+        <button id="fp-invite" class="btn-ghost w-full py-2 text-sm">Invite friends (copy link)</button>
         <p id="fp-stat" class="text-sm font-bold">Suggested accounts</p>
         <ul id="fp-list" class="space-y-2"></ul>
       </section>`;
-    $("#fp-qr").addEventListener("click", () => toast("QR code sign-in comes later."));
-    $("#fp-contacts").addEventListener("click", () => toast("Contacts access comes later."));
     $("#fp-invite").addEventListener("click", async () => {
       const url = `${location.origin}${location.pathname}`;
       try { await navigator.clipboard.writeText(url); toast("Invite link copied"); } catch { toast(url); }
@@ -1628,8 +1852,7 @@
     $("#m-report").addEventListener("click", () => openReport("user", ownerId, ownerId, "account"));
   }
 
-  // Settings and privacy (step 5). Items that need a later feature say so.
-  const soon = () => toast("Coming in a later update.");
+  // Settings and privacy. Every item here opens a working page.
   function settingsGroups() {
     return [
       ["Account & privacy", [
@@ -1640,12 +1863,17 @@
         ["Saved", () => { closeSheet(); S.profileTab = "saved"; go("profile", { ownerId: S.user.id }); }],
         ["Liked videos", () => { closeSheet(); S.profileTab = "liked"; go("profile", { ownerId: S.user.id }); }],
       ]],
-      ["Interactions", [["Comments", soon], ["Mentions", soon], ["Direct messages", soon], ["Reuse of content", soon]]],
-      ["Content & display", [["Inbox & messaging", soon], ["Activity center", soon], ["Audience control", soon], ["Ads", soon], ["Playback", soon], ["Display (light theme is on)", soon], ["Language", soon], ["Accessibility", soon], ["Contacts and location", soon]]],
-      ["Cache & cellular", [["Offline videos", soon], ["Free up space", soon], ["Data Saver", soon], ["Wallpaper", soon]]],
-      ["Creator", [["Dashboard", () => { closeSheet(); go("dashboard"); }], ["Monetize", () => settingsPage("monetize")], ["Earning", () => settingsPage("monetize")], ["Subscriptions", () => settingsPage("monetize")]]],
-      ["Support & about", [["Help Center", () => settingsPage("about")], ["Safety Center", () => settingsPage("about")], ["Privacy Center", () => settingsPage("about")], ["Terms and policies", () => settingsPage("about")]]],
-      ["Login", [["Switch account", () => { closeSheet(); sb.auth.signOut(); }], ["Log out", () => { closeSheet(); sb.auth.signOut(); }], ["Delete account", () => settingsPage("delete")]]],
+      ["Creator", [
+        ["Dashboard", () => { closeSheet(); go("dashboard"); }],
+        ["Monetize", () => settingsPage("monetize")],
+      ]],
+      ["Support & about", [
+        ["Help and policies", () => settingsPage("about")],
+      ]],
+      ["Login", [
+        ["Log out", () => { closeSheet(); sb.auth.signOut(); }],
+        ["Delete account", () => settingsPage("delete")],
+      ]],
     ];
   }
 
@@ -1686,7 +1914,7 @@
         <p class="text-sm font-bold">Change password</p>
         <input id="sp-pass" type="password" placeholder="New password (6+ characters)" autocomplete="new-password" class="input" />
         <button id="sp-pass-save" class="btn-primary">Update password</button>
-        <p class="text-xs text-zinc-500">To reset a forgotten password, log out and use "Forgot password" (coming next).</p>
+        <p class="text-xs text-zinc-500">To reset a forgotten password, log out and use "Forgot password".</p>
         <p id="sp-msg" class="min-h-5 text-sm text-zinc-500"></p>`);
       wireBack();
       $("#sp-pass-save").addEventListener("click", async () => {
