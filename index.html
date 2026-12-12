@@ -764,7 +764,7 @@
       if (st.panel === "music") {
         panel.innerHTML = `
           <div class="space-y-2 rounded-xl bg-pink-50 p-3 text-sm">
-            <p class="text-zinc-600">Add a song from your phone. It plays while you preview. Songs are not saved with the story yet.</p>
+            <p class="text-zinc-600">Add a song from your phone. With video stories the song is saved in the video. Photo stories play it in the preview only.</p>
             <label class="btn-ghost block w-full cursor-pointer text-center">Choose audio file <input id="se-audio" type="file" accept="audio/*" class="hidden" /></label>
             <button id="se-audio-stop" class="btn-ghost w-full">Stop music</button>
           </div>`;
@@ -781,7 +781,7 @@
       if (st.panel === "voice") {
         panel.innerHTML = `
           <div class="space-y-2 rounded-xl bg-pink-50 p-3 text-sm">
-            <p class="text-zinc-600">Record a voice line. It plays with the preview. Voice is not saved with the story yet.</p>
+            <p class="text-zinc-600">Record a voice line. With video stories the voice is saved in the video. Photo stories play it in the preview only.</p>
             <button id="se-rec" class="btn-primary w-full">Start recording</button>
             <button id="se-play" class="btn-ghost w-full" ${st.voiceUrl ? "" : "disabled"}>Play recording</button>
           </div>`;
@@ -850,7 +850,7 @@
         $("#se-vid").play().catch(() => {});
         $("#se-img").classList.add("hidden");
         st.isImage = false;
-        note("Videos are shared as recorded. Text and stickers show in the preview only for videos.");
+        note("Video stories are saved with your text, stickers, look, filter, music and voice.");
       }
       $("#se-pick").classList.add("hidden");
       st.file = chosen;
@@ -894,6 +894,101 @@
       c.toBlob((b) => (b ? resolve(b) : reject(new Error("Could not prepare the photo."))), "image/jpeg", 0.9);
     });
 
+    // Draws the text and stickers on a canvas frame (used for video stories).
+    const drawOverlays = (g, W, H) => {
+      for (const it of st.items) {
+        const x = (it.x / 100) * W, y = (it.y / 100) * H;
+        const px = (it.size / 100) * W;
+        g.textAlign = "center";
+        g.textBaseline = "middle";
+        if (it.kind === "text") {
+          g.font = `700 ${px}px system-ui, sans-serif`;
+          g.fillStyle = it.color;
+          g.shadowColor = "rgba(0,0,0,0.35)";
+          g.shadowBlur = 8;
+          g.fillText(it.text, x, y);
+          g.shadowBlur = 0;
+        } else {
+          g.font = `${px}px system-ui, sans-serif`;
+          g.fillText(it.emoji, x, y);
+        }
+      }
+    };
+
+    // Records the video in real time, with the look, filter, overlays, song and voice included.
+    const bakeVideo = () => new Promise((resolve, reject) => {
+      const W = 720, H = 1280;
+      const vid = document.createElement("video");
+      vid.src = $("#se-vid").src;
+      vid.playsInline = true;
+      vid.muted = false;
+      vid.preload = "auto";
+      const canvas = document.createElement("canvas");
+      canvas.width = W;
+      canvas.height = H;
+      const g = canvas.getContext("2d");
+      const ac = new AudioContext();
+      const dest = ac.createMediaStreamDestination();
+      ac.createMediaElementSource(vid).connect(dest);
+      const extras = [];
+      if (st.audio && st.audio.src) { const a = new Audio(st.audio.src); a.loop = true; extras.push(a); }
+      if (st.voiceUrl) extras.push(new Audio(st.voiceUrl));
+      extras.forEach((a) => ac.createMediaElementSource(a).connect(dest));
+
+      const stream = canvas.captureStream(30);
+      dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+      const type = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"]
+        .find((t) => MediaRecorder.isTypeSupported(t)) || "";
+      const rec = new MediaRecorder(stream, type ? { mimeType: type, videoBitsPerSecond: 3000000 } : undefined);
+      const chunks = [];
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onerror = () => reject(new Error("Could not prepare the video."));
+      rec.onstop = () => {
+        ac.close();
+        extras.forEach((a) => a.pause());
+        const mime = rec.mimeType || "video/webm";
+        resolve(new File(chunks, mime.includes("mp4") ? "story.mp4" : "story.webm", { type: mime }));
+      };
+
+      let raf = null;
+      let finished = false;
+      const drawFrame = () => {
+        const iw = vid.videoWidth, ih = vid.videoHeight;
+        if (!iw || !ih) return;
+        const sc = st.crop ? Math.max(W / iw, H / ih) : Math.min(W / iw, H / ih);
+        const dw = iw * sc, dh = ih * sc;
+        g.fillStyle = "#ffffff";
+        g.fillRect(0, 0, W, H);
+        g.filter = filterCss() || "none";
+        g.drawImage(vid, (W - dw) / 2, (H - dh) / 2, dw, dh);
+        g.filter = "none";
+        drawOverlays(g, W, H);
+      };
+      const tick = () => {
+        if (finished) return;
+        drawFrame();
+        raf = requestAnimationFrame(tick);
+      };
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        cancelAnimationFrame(raf);
+        drawFrame();
+        vid.pause();
+        extras.forEach((a) => a.pause());
+        if (rec.state !== "inactive") rec.stop();
+      };
+      vid.onended = finish;
+      setTimeout(finish, ((vid.duration && isFinite(vid.duration) ? vid.duration : MAX_SECONDS) + 3) * 1000);
+
+      ac.resume().then(() => {
+        rec.start(250);
+        extras.forEach((a) => { a.currentTime = 0; a.play().catch(() => {}); });
+        vid.currentTime = 0;
+        return vid.play();
+      }).then(() => tick()).catch((err) => reject(new Error("Could not play the video to save it: " + err.message)));
+    });
+
     $("#se-share").addEventListener("click", async () => {
       if (!st.file) return;
       const btn = $("#se-share");
@@ -904,6 +999,9 @@
         if (st.isImage) {
           const blob = await bakePhoto();
           toSend = new File([blob], "story.jpg", { type: "image/jpeg" });
+        } else {
+          msg("Preparing video. This takes about as long as the video.");
+          toSend = await bakeVideo();
         }
         await publish(toSend, { description: "", subscribersOnly: false, private: false, story: true }, (p) => msg(`Sharing... ${Math.round(p * 100)}%`));
         if (st.audio) st.audio.pause();
