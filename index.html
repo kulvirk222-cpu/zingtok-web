@@ -414,7 +414,7 @@
     setAuthMsg("Opening Google...");
     const { error } = await sb.auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: location.origin + location.pathname },
+      options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: "select_account" } },
     });
     if (error) setAuthMsg("Google sign-in is not set up yet: " + error.message);
   });
@@ -655,6 +655,7 @@
             <button data-tool="music" class="se-tool btn-ghost py-2">Music</button>
             <button data-tool="voice" class="se-tool btn-ghost py-2">Voice</button>
           </div>
+          <div id="se-selbar"></div>
           <div id="se-panel"></div>
           <div>
             <p class="mb-1 text-xs font-bold text-zinc-500">Look</p>
@@ -689,7 +690,32 @@
           ? `<div data-i="${i}" class="se-item absolute -translate-x-1/2 -translate-y-1/2 cursor-move select-none whitespace-nowrap px-1 font-bold ${ring}" style="left:${it.x}%;top:${it.y}%;color:${it.color};font-size:${(it.size / 100) * stage().clientWidth}px;text-shadow:0 1px 3px rgba(0,0,0,.35)">${esc(it.text)}</div>`
           : `<div data-i="${i}" class="se-item absolute -translate-x-1/2 -translate-y-1/2 cursor-move select-none leading-none ${ring}" style="left:${it.x}%;top:${it.y}%;font-size:${(it.size / 100) * stage().clientWidth}px">${it.emoji}</div>`;
       }).join("");
+      paintSelBar();
     };
+    // Controls for the selected text or sticker: bigger/smaller, colour (text), remove.
+    const paintSelBar = () => {
+      const bar = $("#se-selbar");
+      const it = st.sel !== null ? st.items[st.sel] : null;
+      if (!bar) return;
+      if (!it) { bar.innerHTML = ""; return; }
+      const colours = ["#ffffff", "#000000", "#FE2C55", "#25F4EE", "#FFD60A"];
+      bar.innerHTML = `<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-pink-50 p-2 text-sm">
+        <div class="flex items-center gap-2">
+          <button data-sz="-1" class="btn-ghost px-3 py-1">A-</button>
+          <button data-sz="1" class="btn-ghost px-3 py-1">A+</button>
+          ${it.kind === "text" ? colours.map((c) => `<button data-col="${c}" class="h-6 w-6 rounded-full border border-white shadow" style="background:${c}"></button>`).join("") : ""}
+        </div>
+        <button id="se-del2" class="btn-danger px-3 py-1 text-xs">Remove</button>
+      </div>`;
+      bar.querySelectorAll("[data-sz]").forEach((b) => b.addEventListener("click", () => {
+        const step = Number(b.dataset.sz) * (it.kind === "text" ? 1 : 2);
+        it.size = clamp(it.size + step, 2, 20);
+        paintLayer();
+      }));
+      bar.querySelectorAll("[data-col]").forEach((b) => b.addEventListener("click", () => { it.color = b.dataset.col; paintLayer(); }));
+      $("#se-del2").addEventListener("click", () => { st.items.splice(st.sel, 1); st.sel = null; paintLayer(); });
+    };
+
     const paintChips = () => {
       chips("#se-looks", Object.keys(LOOKS), st.look, (v) => { st.look = v; paintMedia(); paintChips(); });
       chips("#se-filters", Object.keys(FILTERS), st.filter, (v) => { st.filter = v; paintMedia(); paintChips(); });
@@ -1769,10 +1795,10 @@
         </div>
         <div class="flex gap-2 px-4 pb-3">
           <label class="btn-ghost flex-1 cursor-pointer text-center text-sm">Gallery
-            <input id="v-file" type="file" accept="video/mp4,video/webm,video/quicktime,image/jpeg,image/png" class="hidden" />
+            <input id="v-file" type="file" accept="video/mp4,video/webm,video/quicktime" class="hidden" />
           </label>
           <label class="btn-ghost flex-1 cursor-pointer text-center text-sm">Camera
-            <input id="v-cam" type="file" accept="video/*,image/*" capture="environment" class="hidden" />
+            <input id="v-cam" type="file" accept="video/*" capture="environment" class="hidden" />
           </label>
         </div>
         <p id="v-msg" class="min-h-5 px-4 text-sm text-zinc-500"></p>
@@ -1802,6 +1828,7 @@
       $("#v-post").disabled = true;
       msg("");
       if (isImage(chosen)) {
+        return msg("Posts are videos (Reels). Choose an MP4, WebM or MOV video.");
         if (chosen.type !== "image/jpeg" && chosen.type !== "image/png") return msg("Choose a JPEG or PNG photo.");
         if (chosen.size > MAX_IMAGE_BYTES) return msg(`Photo must be under ${MAX_IMAGE_BYTES / 1048576} MB.`);
       } else {
@@ -2121,7 +2148,7 @@
 
   async function renderProfile(ownerId) {
     const own = ownerId === S.user.id;
-    S.profileTab = S.profileTab || "posts";
+    S.profileTab = S.profileTab || "reels";
     const [profRes, followingNow] = await Promise.all([
       sb.from("profiles").select("handle, display_name, avatar_url, cover_url, note").eq("id", ownerId).maybeSingle(),
       own ? Promise.resolve(false) : isFollowing(ownerId),
@@ -2149,14 +2176,11 @@
             <div class="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-2 border-black bg-gradient-to-br from-zing-pink to-zing-cyan text-3xl font-extrabold">
               ${prof.avatar_url ? `<img src="${esc(prof.avatar_url)}" alt="" class="h-full w-full object-cover" />` : esc(initial)}
             </div>
-            ${own ? `<button id="pcam" class="absolute bottom-0 right-0 rounded-full bg-zing-cyan p-1 text-black" aria-label="Change photo">${ICON.camera}</button>` : ""}
           </div>
-          <div class="grid flex-1 grid-cols-5 pb-1 text-center">
-            <div><b id="cnt-posts" class="block text-base">–</b><span class="text-[11px] text-zinc-400">Posts</span></div>
+          <div class="grid flex-1 grid-cols-3 pb-1 text-center">
+            <div><b id="cnt-posts" class="block text-base">–</b><span class="text-[11px] text-zinc-400">Reels</span></div>
             <button id="cnt-followers-btn" class="text-center"><b id="cnt-followers" class="block text-base">–</b><span class="text-[11px] text-zinc-400">Followers</span></button>
             <button id="cnt-following-btn" class="text-center"><b id="cnt-following" class="block text-base">–</b><span class="text-[11px] text-zinc-400">Following</span></button>
-            <div><b id="cnt-likes" class="block text-base">–</b><span class="text-[11px] text-zinc-400">Likes</span></div>
-            <div><b id="cnt-views" class="block text-base">–</b><span class="text-[11px] text-zinc-400">Views</span></div>
           </div>
         </div>
 
@@ -2180,8 +2204,8 @@
 
         <div class="mt-5 flex overflow-x-auto border-t border-zinc-800 text-sm">
           ${(own
-            ? [["posts", "Posts"], ["reels", "Reels"], ["story", "Story"], ["private", "Private"], ["saved", "Saved"], ["liked", "Liked"]]
-            : [["posts", "Posts"], ["reels", "Reels"], ["story", "Story"]]
+            ? [["reels", "Reels"], ["story", "Story"], ["private", "Private"], ["saved", "Saved"], ["liked", "Liked"]]
+            : [["reels", "Reels"], ["story", "Story"]]
           ).map(([k, label]) => `<button data-ptab="${k}" class="shrink-0 px-4 py-3 font-bold">${label}</button>`).join("")}
         </div>
         <div id="pgrid" class="grid grid-cols-3 gap-1 px-1 pb-4"></div>
@@ -2198,7 +2222,6 @@
     if (own) {
       const openEdit = () => openEditProfile({ handle, note: prof.note });
       $("#pedit").addEventListener("click", openEdit);
-      $("#pcam").addEventListener("click", openEdit);
       $("#pnote").addEventListener("click", openEdit);
       $("#pedit-top").addEventListener("click", openEdit);
       $("#padd-name")?.addEventListener("click", openEdit);
@@ -2234,8 +2257,6 @@
     $("#cnt-posts").textContent = fmt(posts.length);
     $("#cnt-followers").textContent = fmt(followers);
     $("#cnt-following").textContent = fmt(followingCount);
-    $("#cnt-likes").textContent = fmt(posts.reduce((n, v) => n + v.likeCount, 0));
-    $("#cnt-views").textContent = fmt(posts.reduce((n, v) => n + v.viewCount, 0));
     paintProfileGrid();
   }
 
@@ -2255,7 +2276,7 @@
   // Posts = public posts. Reels = videos only. Story = active 24-hour stories. Private = owner only.
   // Saved and Liked are loaded when the tab is opened.
   async function paintProfileGrid() {
-    const tab = S.profileTab || "posts";
+    const tab = S.profileTab || "reels";
     const data = S.profileVideos || { posts: [], stories: [], privates: [] };
     let list = data.posts;
     let empty = "No posts yet.";
