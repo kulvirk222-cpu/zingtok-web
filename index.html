@@ -55,6 +55,7 @@
     <h1 class="text-4xl font-extrabold tracking-tight">ZingTok</h1>
     <p class="text-sm text-zinc-300">Short videos with live likes and comments.</p>
 
+    <div id="g-btn" class="hidden flex justify-center"></div>
     <button id="auth-google" type="button" class="btn-ghost w-full bg-white font-bold text-black">Continue with Google</button>
 
     <div class="flex items-center gap-3 text-xs text-zinc-500"><span class="h-px flex-1 bg-zinc-700"></span>or<span class="h-px flex-1 bg-zinc-700"></span></div>
@@ -409,7 +410,44 @@
     b.addEventListener("click", () => paintAuthTabs(b.dataset.authTab)),
   );
 
-  // Google: a redirect to Google, then straight back into the app.
+  // ============================ GOOGLE SIGN-IN ============================
+  // Paste the Web client ID here (it is public, not a secret). While it is empty, the older
+  // redirect sign-in is used. With it set, Google shows its own account chooser on this page.
+  const GOOGLE_CLIENT_ID = "";
+
+  function loadGoogleScript() {
+    return new Promise((resolve, reject) => {
+      if (window.google && window.google.accounts && window.google.accounts.id) return resolve();
+      const script = document.createElement("script");
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error("Could not load Google sign-in. Check the internet connection."));
+      document.head.appendChild(script);
+    });
+  }
+
+  // Google returns a signed ID token. Supabase checks it and creates or finds the account.
+  async function onGoogleCredential(response) {
+    setAuthMsg("Signing in with Google...");
+    const { error } = await sb.auth.signInWithIdToken({ provider: "google", token: response.credential });
+    if (error) setAuthMsg("Google sign-in failed: " + error.message);
+  }
+
+  async function setupGoogleButton() {
+    if (!GOOGLE_CLIENT_ID) return;
+    $("#auth-google").classList.add("hidden");
+    $("#g-btn").classList.remove("hidden");
+    try {
+      await loadGoogleScript();
+      window.google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: onGoogleCredential, auto_select: false });
+      window.google.accounts.id.renderButton($("#g-btn"), { theme: "outline", size: "large", text: "continue_with", width: 320 });
+    } catch (err) {
+      setAuthMsg(err.message);
+    }
+  }
+
+  // Google (fallback when no Client ID is set): a redirect to Google, then back into the app.
   $("#auth-google").addEventListener("click", async () => {
     setAuthMsg("Opening Google...");
     const { error } = await sb.auth.signInWithOAuth({
@@ -2803,6 +2841,7 @@
   $("#app").classList.add("light-screen");
   renderNav();
   paintAuthTabs("login");
+  setupGoogleButton();
 </script>
 </body>
 </html>
