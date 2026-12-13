@@ -1362,33 +1362,53 @@
     refresh();
   }
 
+  // Sends one gift. The server checks the price, the live state and the follower rule.
+  async function sendGift(name) {
+    const to = $("#gift-to").value;
+    const { data: left, error } = await sb.rpc("send_gift", { p_session: liveState.id, p_to: to, p_gift: name });
+    if (error) return ($("#gift-msg").textContent = error.message);
+    if ($("#gift-bal")) $("#gift-bal").textContent = fmt(left);
+    const { data: g } = await sb.from("gift_catalog").select("emoji").eq("name", name).maybeSingle();
+    const emoji = (g && g.emoji) || "🎁";
+    sendData({ t: "gift", gift: name, emoji, name: S.handle });
+    floatHeart(emoji);
+    chatLine(S.handle, "sent a " + name);
+    closeSheet();
+    toast(`Sent ${name}`);
+  }
+
   async function openGiftSheet() {
     const { data: gs } = await sb.from("live_guests").select("user_id").eq("session_id", liveState.id).eq("status", "accepted");
     const recips = [[liveState.hostId, "Host"], ...(gs || []).map((g) => [g.user_id, "Co-host"])]
       .filter(([id]) => id !== S.user.id);
+    const { data: catalog } = await sb.from("gift_catalog").select("name, emoji, points, min_followers").order("points", { ascending: true });
     openSheetOverLive(`
-      <div class="flex flex-col gap-2 p-4 text-zinc-100">
+      <div class="flex max-h-[85dvh] flex-col gap-3 overflow-y-auto p-4 text-zinc-100">
         <div class="flex items-center justify-between"><b class="text-lg">Send a gift</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
         <p class="text-sm text-zinc-400">Your points: <span id="gift-bal">…</span></p>
         <select id="gift-to" class="input">${recips.map(([id, label]) => `<option value="${esc(id)}">${label}</option>`).join("")}</select>
-        ${GIFTS.map(([n, c, e], i) => `<button data-gift="${i}" class="btn-ghost flex w-full items-center justify-between"><span>${e} ${n}</span><span>${c} points</span></button>`).join("")}
+        <div id="gift-grid" class="grid grid-cols-2 gap-2"></div>
         <p id="gift-msg" class="min-h-5 text-sm text-zinc-400"></p>
       </div>`);
     const { data: bal } = await sb.rpc("my_balance");
     if ($("#gift-bal")) $("#gift-bal").textContent = fmt(bal ?? 0);
-    $("#sheet-panel").querySelectorAll("[data-gift]").forEach((b) => b.addEventListener("click", async () => {
-      const [name, cost, emoji] = GIFTS[Number(b.dataset.gift)];
-      b.disabled = true;
-      const { data: left, error } = await sb.rpc("send_gift", { p_session: liveState.id, p_to: $("#gift-to").value, p_gift: name });
-      b.disabled = false;
-      if (error) return ($("#gift-msg").textContent = error.message);
-      if ($("#gift-bal")) $("#gift-bal").textContent = fmt(left);
-      sendData({ t: "gift", gift: name, emoji, name: S.handle });
-      floatHeart(emoji);
-      chatLine(S.handle, "sent a " + name);
-      closeSheet();
-      toast(`Sent ${name}`);
-    }));
+    const paintGrid = async () => {
+      const to = $("#gift-to").value;
+      const { count } = await sb.from("follows").select("follower_id", { count: "exact", head: true }).eq("followed_id", to);
+      const grid = $("#gift-grid");
+      if (!grid) return;
+      grid.innerHTML = (catalog || []).map((g) => {
+        const ok = (count ?? 0) >= g.min_followers;
+        return `<button data-gift="${esc(g.name)}" class="flex aspect-square flex-col items-center justify-center rounded-xl bg-zinc-800 p-2 text-center">
+          <span class="text-3xl">${esc(g.emoji)}</span>
+          <b class="mt-1 text-sm">${esc(g.name)} ${ok ? "" : "🔒"}</b>
+          <span class="text-[11px] text-zinc-300">${ok ? `${g.points} points` : `Unlock at ${g.min_followers} followers • ${g.points} points`}</span>
+        </button>`;
+      }).join("");
+      grid.querySelectorAll("[data-gift]").forEach((b) => b.addEventListener("click", () => sendGift(b.dataset.gift)));
+    };
+    $("#gift-to").addEventListener("change", paintGrid);
+    paintGrid();
   }
 
   async function extendLive() {
@@ -2805,7 +2825,7 @@
     if (name === "earnings") {
       const { data: prof } = await sb.from("profiles").select("handle, display_name").eq("id", S.user.id).maybeSingle();
       const { count: followers } = await sb.from("follows").select("follower_id", { count: "exact", head: true }).eq("followed_id", S.user.id);
-      const { data: catalog } = await sb.from("gift_catalog").select("name, points, min_followers").order("points", { ascending: true });
+      const { data: catalog } = await sb.from("gift_catalog").select("name, emoji, points, min_followers").order("points", { ascending: true });
       const periods = [[7, "7 days"], [14, "14 days"], [30, "30 days"], [0, "This month"]];
       let days = 7;
       shell("Payments & Earnings", `
@@ -2831,13 +2851,15 @@
         const total = Number(e.host_points || 0) + Number(e.cohost_points || 0);
         const gifts = e.gifts || [];
         const byName = Object.fromEntries(gifts.map((g) => [g.gift, g]));
-        const locked = (catalog || []).map((g) => {
+        const locked = `<div class="grid grid-cols-2 gap-2">${(catalog || []).map((g) => {
           const ok = (followers ?? 0) >= g.min_followers;
           const got = byName[g.name];
-          return `<div class="flex items-center justify-between rounded-xl bg-white p-3 text-sm ${ok ? "" : "blur-sm select-none"}">
-            <span><b>${esc(g.name)}</b> · ${g.points} points</span>
-            <span class="text-zinc-500">${ok ? `earned ${fmt(got ? got.points : 0)}` : `unlocks at ${g.min_followers} followers`}</span></div>`;
-        }).join("");
+          return `<div class="flex aspect-square flex-col items-center justify-center rounded-xl bg-white p-2 text-center text-xs">
+            <span class="text-3xl">${esc(g.emoji)}</span>
+            <b class="mt-1">${esc(g.name)} ${ok ? "" : "🔒"}</b>
+            <span class="text-zinc-500">${ok ? `${g.points} points · earned ${fmt(got ? got.points : 0)}` : `Unlock at ${g.min_followers} followers • ${g.points} points`}</span>
+          </div>`;
+        }).join("")}</div>`;
         body.innerHTML = `
           <div class="grid grid-cols-3 gap-2 text-center text-sm">
             <div class="rounded-xl bg-white p-3"><b class="block text-lg">${fmt(e.host_points || 0)}</b>Live points<br><span class="text-xs text-zinc-500">as host</span></div>
