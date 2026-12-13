@@ -649,10 +649,6 @@
           <div id="se-selbar"></div>
           <div id="se-panel"></div>
           <div>
-            <p class="mb-1 text-xs font-bold text-zinc-500">Look</p>
-            <div id="se-looks" class="flex gap-2 overflow-x-auto"></div>
-          </div>
-          <div>
             <p class="mb-1 text-xs font-bold text-zinc-500">Filter</p>
             <div id="se-filters" class="flex gap-2 overflow-x-auto"></div>
           </div>
@@ -708,7 +704,6 @@
     };
 
     const paintChips = () => {
-      chips("#se-looks", Object.keys(LOOKS), st.look, (v) => { st.look = v; paintMedia(); paintChips(); });
       chips("#se-filters", Object.keys(FILTERS), st.filter, (v) => { st.filter = v; paintMedia(); paintChips(); });
     };
 
@@ -998,12 +993,13 @@
       vid.onended = finish;
       setTimeout(finish, ((vid.duration && isFinite(vid.duration) ? vid.duration : MAX_SECONDS) + 3) * 1000);
 
-      ac.resume().then(() => {
+      // Start playback right away, inside the tap. Waiting first can make the browser refuse to play.
+      const playing = vid.play();
+      Promise.all([ac.resume(), playing]).then(() => {
         rec.start(250);
         extras.forEach((a) => { a.currentTime = 0; a.play().catch(() => {}); });
-        vid.currentTime = 0;
-        return vid.play();
-      }).then(() => tick()).catch((err) => reject(new Error("Could not play the video to save it: " + err.message)));
+        tick();
+      }).catch((err) => reject(new Error("Could not play the video to save it: " + err.message)));
     });
 
     $("#se-share").addEventListener("click", async () => {
@@ -2251,7 +2247,7 @@
           </div>
         </div>
 
-        <div class="-mt-6 flex items-end gap-3 px-4">
+        <div class="relative z-10 -mt-6 flex items-end gap-3 px-4">
           <div id="pring" class="relative shrink-0 rounded-full">
             <div class="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border-2 border-black bg-gradient-to-br from-zing-pink to-zing-cyan text-3xl font-extrabold">
               ${prof.avatar_url ? `<img src="${esc(prof.avatar_url)}" alt="" class="h-full w-full object-cover" />` : esc(initial)}
@@ -2265,9 +2261,9 @@
         </div>
 
         <div class="px-4 pt-3">
-          ${prof.display_name
-            ? `<p class="text-sm font-bold">${esc(prof.display_name)}</p>`
-            : own ? `<button id="padd-name" class="text-sm font-bold text-zing-violet">+ Add name</button>` : ""}
+          <p class="text-base font-extrabold">${esc(prof.display_name || handle)}</p>
+          <p class="text-sm text-zinc-400">${esc(handle)}</p>
+          ${own && !prof.display_name ? `<button id="padd-name" class="text-sm font-bold text-zing-violet">+ Add name</button>` : ""}
           ${own
             ? `<button id="pnote" class="text-left text-sm ${prof.note ? "text-zinc-100" : "text-zinc-500"}">${prof.note ? esc(prof.note) : "What's up? Share a note..."}</button>`
             : `<p class="text-sm text-zinc-100">${esc(prof.note || "")}</p>`}
@@ -2284,7 +2280,7 @@
 
         <div class="mt-5 flex overflow-x-auto border-t border-zinc-800 text-sm">
           ${(own
-            ? [["reels", "Reels"], ["story", "Story"], ["private", "Private"], ["saved", "Saved"], ["liked", "Liked"]]
+            ? [["reels", "Reels"], ["story", "Story"], ["saved", "Saved"]]
             : [["reels", "Reels"], ["story", "Story"]]
           ).map(([k, label]) => `<button data-ptab="${k}" class="shrink-0 px-4 py-3 font-bold">${label}</button>`).join("")}
         </div>
@@ -2493,6 +2489,20 @@
     $("#m-report").addEventListener("click", () => openReport("user", ownerId, ownerId, "account"));
   }
 
+  // Private videos (only you can see them): opened from the ☰ menu.
+  async function openPrivateVideos() {
+    const { videos, error } = await fetchVideos(S.user.id).then((r) => ({ videos: r.videos, error: null }), (e) => ({ videos: [], error: e }));
+    if (error) return toast("Could not load: " + error.message);
+    const list = videos.filter((v) => v.isPrivate && !v.storyUntil);
+    openSheet(`
+      <div class="flex max-h-[85dvh] flex-col gap-3 overflow-y-auto p-4">
+        <div class="flex items-center justify-between"><b class="text-lg">Private videos</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
+        ${list.length
+          ? `<div class="grid grid-cols-3 gap-1">${list.map((v) => tileHtml(v, "🔒", v.likeCount)).join("")}</div>`
+          : `<p class="text-sm text-zinc-400">No private videos. Tick "Only me" when you post.</p>`}
+      </div>`);
+  }
+
   // Settings and privacy. Every item here opens a working page.
   function settingsGroups() {
     return [
@@ -2502,6 +2512,7 @@
         ["Blocked accounts", () => settingsPage("blocked")],
         ["Following list", () => { closeSheet(); openFollowList(S.user.id, "following"); }],
         ["Saved", () => { closeSheet(); S.profileTab = "saved"; go("profile", { ownerId: S.user.id }); }],
+        ["Private videos", () => { closeSheet(); openPrivateVideos(); }],
         ["Liked videos", () => { closeSheet(); S.profileTab = "liked"; go("profile", { ownerId: S.user.id }); }],
       ]],
       ["Creator", [
@@ -2699,6 +2710,8 @@
         </div>
         <p id="dash-msg" class="text-sm text-zinc-400">Loading...</p>
         <div id="dash-cards" class="mt-3 grid grid-cols-2 gap-3"></div>
+        <div id="dash-summary" class="mt-6 grid grid-cols-2 gap-3"></div>
+        <div id="dash-trend" class="mt-6 space-y-2"></div>
         <div class="mt-6 rounded-xl bg-zinc-900 p-3">
           <p class="mb-2 text-sm font-bold">Last 14 days</p>
           <div id="dash-chart"></div>
@@ -2727,6 +2740,42 @@
     const hasData = daily.some((d) => SERIES.some(([k]) => d[k] > 0));
     $("#dash-msg").textContent = hasData ? "" : "No activity in the last 14 days yet. The graph will fill in as people watch, follow and share.";
     drawChart(daily);
+    loadCreatorSummary();
+    loadTrending(7);
+  }
+
+  // Totals on my videos: likes (the heart button), gifts (emojis), views and gift points.
+  async function loadCreatorSummary() {
+    const { data, error } = await sb.rpc("creator_summary");
+    if (S.view !== "dashboard" || !$("#dash-summary")) return;
+    if (error) { $("#dash-summary").innerHTML = `<p class="col-span-2 text-sm text-zinc-400">Could not load totals: ${esc(error.message)}</p>`; return; }
+    const cards = [["Likes ❤️", data.likes], ["Gifts (emojis)", data.gifts], ["Total views", data.views], ["Gift points", data.gift_points]];
+    $("#dash-summary").innerHTML = cards.map(([label, n]) =>
+      `<div class="rounded-xl bg-zinc-900 p-3"><p class="text-xs text-zinc-400">${label}</p><p class="text-2xl font-extrabold">${fmt(n)}</p></div>`).join("");
+  }
+
+  // Trending posts for the last 7 or 30 days.
+  async function loadTrending(days) {
+    const box = $("#dash-trend");
+    if (!box) return;
+    box.innerHTML = `<div class="flex gap-2 text-sm">${[7, 30].map((d) =>
+      `<button data-days="${d}" class="${d === days ? "bg-zing-pink text-white" : "btn-ghost"} rounded-full px-3 py-1">Trending ${d} days</button>`).join("")}</div>
+      <div id="trend-list" class="space-y-2"></div>`;
+    box.querySelectorAll("[data-days]").forEach((b) => b.addEventListener("click", () => loadTrending(Number(b.dataset.days))));
+    const { data, error } = await sb.rpc("trending_videos", { p_days: days });
+    if (S.view !== "dashboard") return;
+    const list = $("#trend-list");
+    if (error) { list.innerHTML = `<p class="text-sm text-zinc-400">Could not load trending: ${esc(error.message)}</p>`; return; }
+    list.innerHTML = (data || []).length
+      ? data.map((v, i) => `<button data-open="${esc(v.id)}" class="flex w-full items-center gap-3 rounded-xl bg-zinc-900 p-2 text-left">
+          <span class="w-6 text-center font-bold">${i + 1}</span>
+          <span class="h-14 w-10 shrink-0 overflow-hidden rounded bg-zinc-700">${v.thumb ? `<img src="${esc(v.thumb)}" alt="" class="h-full w-full object-cover" />` : ""}</span>
+          <span class="min-w-0 flex-1">
+            <b class="block truncate text-sm">@${esc((v.username || "").replace("@", ""))}</b>
+            <span class="block truncate text-xs text-zinc-400">${esc(v.caption || "")}</span>
+            <span class="text-xs text-zinc-400">❤️ ${fmt(v.likes)} · 👁 ${fmt(v.views)}</span>
+          </span></button>`).join("")
+      : `<p class="text-sm text-zinc-400">No posts in this period yet.</p>`;
   }
 
   function drawChart(daily) {
