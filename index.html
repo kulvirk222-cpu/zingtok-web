@@ -1620,36 +1620,58 @@
     $("#sheet").style.zIndex = "80";
   }
 
-  // Inbox: one row per person you have messaged, newest first. Tapping a row opens the chat.
-  async function renderChatList() {
-    const box = $("#inbox-chats");
-    if (!box) return;
+  // One row for a person: tap to open the chat.
+  function personChatRow(p, last) {
+    const initial = (p.handle || "?").replace("@", "").charAt(0).toUpperCase();
+    return `<li><button data-chat="${esc(p.id)}" data-handle="${esc(p.handle)}" class="flex w-full items-center gap-3 rounded-xl bg-white p-3 text-left">
+      <span class="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-zing-pink to-zing-cyan font-bold text-white">${p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" class="h-full w-full object-cover" />` : esc(initial)}</span>
+      <span class="min-w-0 flex-1"><b class="block truncate">${esc(p.handle)}</b>
+        ${last ? `<span class="block truncate text-xs text-zinc-500">${esc(last)}</span>` : ""}</span></button></li>`;
+  }
+
+  // Everyone you have messages with, newest first.
+  async function fillConversations(list) {
     const { data, error } = await sb.from("messages").select("from_id, to_id, text, created_at")
       .or(`from_id.eq.${S.user.id},to_id.eq.${S.user.id}`).order("created_at", { ascending: false }).limit(300);
-    if (S.view !== "inbox") return;
-    if (error) { box.innerHTML = `<p class="text-sm text-zinc-500">Could not load messages: ${esc(error.message)}</p>`; return; }
+    if (error) { list.innerHTML = `<li class="text-sm text-zinc-500">Could not load messages: ${esc(error.message)}</li>`; return; }
     const latest = new Map();
     for (const m of data || []) {
       const other = m.from_id === S.user.id ? m.to_id : m.from_id;
       if (!latest.has(other)) latest.set(other, m);
     }
     const ids = [...latest.keys()].filter((id) => !blocked.has(id));
-    let people = {};
-    if (ids.length) {
-      const { data: ps } = await sb.from("profiles").select("id, handle, avatar_url").in("id", ids);
-      people = Object.fromEntries((ps || []).map((p) => [p.id, p]));
-    }
-    box.innerHTML = `<p class="text-sm font-bold">Messages</p>` + (ids.length
-      ? ids.map((id) => {
-          const p = people[id] || { handle: "@user" };
-          const m = latest.get(id);
-          return `<button data-chat="${esc(id)}" data-handle="${esc(p.handle)}" class="flex w-full items-center gap-3 rounded-xl bg-white p-3 text-left">
-            <span class="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-zing-pink to-zing-cyan font-bold text-white">${p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" class="h-full w-full object-cover" />` : esc((p.handle || "?").replace("@", "").charAt(0).toUpperCase())}</span>
-            <span class="min-w-0 flex-1"><b class="block truncate">${esc(p.handle)}</b>
-              <span class="block truncate text-xs text-zinc-500">${m.from_id === S.user.id ? "You: " : ""}${esc(m.text)}</span></span></button>`;
-        }).join("")
-      : `<p class="text-sm text-zinc-500">No messages yet. Open someone's profile and tap Message.</p>`);
-    box.querySelectorAll("[data-chat]").forEach((b) => b.addEventListener("click", () => openChat(b.dataset.chat, b.dataset.handle)));
+    if (!ids.length) { list.innerHTML = `<li class="text-sm text-zinc-500">No chats yet. Search a name or @username above.</li>`; return; }
+    const { data: ps } = await sb.from("profiles").select("id, handle, avatar_url").in("id", ids);
+    const people = Object.fromEntries((ps || []).map((p) => [p.id, p]));
+    list.innerHTML = ids.map((id) => {
+      const m = latest.get(id);
+      return personChatRow(people[id] || { id, handle: "@user" }, (m.from_id === S.user.id ? "You: " : "") + m.text);
+    }).join("");
+  }
+
+  // The Messages screen: a search box on top, then your chats (or the search results).
+  async function renderMessages() {
+    $("#view").innerHTML = `
+      <section class="h-full space-y-3 overflow-y-auto px-4 pb-24 pt-6">
+        <h2 class="text-xl font-bold">Messages</h2>
+        <input id="ms-q" type="search" placeholder="Search name or @username" class="input" />
+        <ul id="ms-list" class="space-y-2"></ul>
+      </section>`;
+    const list = $("#ms-list");
+    const draw = async () => {
+      const q = $("#ms-q").value.trim().replace(/^@/, "");
+      if (q) {
+        const { data } = await sb.from("profiles").select("id, handle, avatar_url").ilike("handle", "%" + q + "%").limit(30);
+        const people = (data || []).filter((p) => p.id !== S.user.id && !blocked.has(p.id));
+        list.innerHTML = people.length ? people.map((p) => personChatRow(p)).join("") : `<li class="text-sm text-zinc-500">No one matches "${esc(q)}".</li>`;
+      } else {
+        await fillConversations(list);
+      }
+      if (S.view !== "messages") return;
+      list.querySelectorAll("[data-chat]").forEach((b) => b.addEventListener("click", () => openChat(b.dataset.chat, b.dataset.handle)));
+    };
+    $("#ms-q").addEventListener("input", draw);
+    draw();
   }
 
   // Story bubbles at the top of Inbox: people you follow who have an active story.
@@ -2154,6 +2176,7 @@
     v.className = "pb-16 overflow-hidden";
     if (view === "friends") renderFriends();
     if (view === "inbox") renderInbox();
+    if (view === "messages") renderMessages();
     if (view === "profile") {
       const target = arg?.ownerId ?? S.user.id;
       if (target !== S.user.id) trackVisit(target);
@@ -2239,7 +2262,6 @@
           <span><span class="block font-bold">Your Story</span><span class="text-sm text-zinc-500">Share a moment for 24 hours</span></span>
         </button>
         <div id="inbox-stories" class="flex gap-3 overflow-x-auto pb-1"></div>
-        <div id="inbox-chats" class="space-y-2"></div>
         <div>
           <p class="mb-2 text-sm font-bold">Notifications</p>
           <ul id="act" class="space-y-3"></ul>
@@ -2259,7 +2281,6 @@
 
     renderActivityInto();
     renderStoryBar();
-    renderChatList();
     const rel = await relationSets();
 
     const { data: viewers, error } = await sb.rpc("profile_viewers", { p_days: 30 });
@@ -2316,17 +2337,28 @@
     draw();
   }
 
-  // Comments and likes on the signed-in user's videos, newest first.
+  // Notifications: comments, likes and new followers on your videos and profile.
+  // Times may be a number (milliseconds) or a date text; both are handled here.
+  const toMs = (v) => (/^\d+$/.test(String(v)) ? Number(v) : Date.parse(v));
   async function loadActivity(uid) {
-    const [c, l] = await Promise.all([
+    const [c, l, f] = await Promise.all([
       sb.from("comments").select("handle, text, created_at, user_id").eq("video_owner_id", uid).neq("user_id", uid).order("created_at", { ascending: false }).limit(50),
       sb.from("reactions").select("user_id, created_at, videos!inner(owner_id)").eq("videos.owner_id", uid).eq("kind", "like").neq("user_id", uid).order("created_at", { ascending: false }).limit(50),
+      sb.from("follows").select("follower_id, created_at").eq("followed_id", uid).order("created_at", { ascending: false }).limit(50),
     ]);
     if (c.error) throw c.error;
     if (l.error) throw l.error;
+    if (f.error) throw f.error;
+    const ids = (f.data || []).map((x) => x.follower_id);
+    let names = {};
+    if (ids.length) {
+      const { data: ps } = await sb.from("profiles").select("id, handle").in("id", ids);
+      names = Object.fromEntries((ps || []).map((p) => [p.id, p.handle]));
+    }
     return [
-      ...c.data.filter((x) => !blocked.has(x.user_id)).map((x) => ({ t: Date.parse(x.created_at), html: `<b>@${esc(x.handle.replace("@", ""))}</b> commented: ${esc(x.text)}` })),
-      ...l.data.filter((x) => !blocked.has(x.user_id)).map((x) => ({ t: Date.parse(x.created_at), html: "Someone liked your video" })),
+      ...c.data.filter((x) => !blocked.has(x.user_id)).map((x) => ({ t: toMs(x.created_at), html: `<b>@${esc(x.handle.replace("@", ""))}</b> commented: ${esc(x.text)}` })),
+      ...l.data.filter((x) => !blocked.has(x.user_id)).map((x) => ({ t: toMs(x.created_at), html: "Someone liked your video" })),
+      ...f.data.filter((x) => !blocked.has(x.follower_id)).map((x) => ({ t: toMs(x.created_at), html: `<b>${esc(names[x.follower_id] || "@user")}</b> started following you` })),
     ].sort((a, b) => b.t - a.t).slice(0, 60);
   }
 
@@ -2436,7 +2468,7 @@
       $("#pedit").addEventListener("click", openEdit);
       $("#pnote").addEventListener("click", openEdit);
       $("#pedit-top").addEventListener("click", openEdit);
-      $("#pmsg").addEventListener("click", () => go("inbox"));
+      $("#pmsg").addEventListener("click", () => go("messages"));
       $("#padd-name")?.addEventListener("click", openEdit);
       $("#open-dash").addEventListener("click", () => go("dashboard"));
       $("#pstory").addEventListener("click", () => openUpload(true));
