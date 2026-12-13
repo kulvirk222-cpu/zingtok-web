@@ -183,6 +183,7 @@
       subscribersOnly: !!row.subscribers_only,
       storyUntil: Number(row.story_until ?? 0),
       isPrivate: !!row.is_private,
+      liveId: row.live_session_id || null,
       commentsOff: !!row.comments_off,
       hideLikes: !!row.hide_likes,
       location: row.location || "",
@@ -1092,6 +1093,89 @@
     });
   }
 
+  // Plays one saved live video full screen, with controls.
+  function openVideoPlayer(v) {
+    document.getElementById("vplayer")?.remove();
+    const ov = document.createElement("section");
+    ov.id = "vplayer";
+    ov.className = "absolute inset-0 z-[75] flex flex-col bg-black text-white";
+    ov.innerHTML = `
+      <div class="flex items-center justify-between gap-2 p-3">
+        <b class="truncate">${esc(v.title || "Live Stream Video")}</b>
+        <button id="vp-close" class="btn-ghost shrink-0 px-3 py-1">Close</button>
+      </div>
+      <video src="${esc(v.videoUrl)}" controls playsinline class="min-h-0 w-full flex-1 bg-black object-contain"></video>`;
+    $("#app").appendChild(ov);
+    ov.querySelector("#vp-close").addEventListener("click", () => ov.remove());
+  }
+
+  // Records the host's own camera and microphone during a live (for the Live tab).
+  function startReplayRecording(room) {
+    try {
+      const camPub = room.localParticipant.getTrackPublication(LK.Track.Source.Camera);
+      const micPub = room.localParticipant.getTrackPublication(LK.Track.Source.Microphone);
+      const tracks = [camPub && camPub.track && camPub.track.mediaStreamTrack, micPub && micPub.track && micPub.track.mediaStreamTrack].filter(Boolean);
+      if (!tracks.length || typeof MediaRecorder === "undefined") return null;
+      const type = ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
+      const rec = new MediaRecorder(new MediaStream(tracks), type ? { mimeType: type, videoBitsPerSecond: 500000 } : { videoBitsPerSecond: 500000 });
+      const chunks = [];
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.start(10000);
+      return { rec, chunks };
+    } catch {
+      return null;
+    }
+  }
+
+  // Saves the recording of a live as a video in the host's Live tab.
+  async function saveReplay(rp, sid, title, uid) {
+    if (!rp || !rp.chunks.length) return;
+    await new Promise((resolve) => {
+      if (rp.rec.state === "inactive") return resolve();
+      rp.rec.onstop = resolve;
+      rp.rec.stop();
+    });
+    const mime = (rp.rec.mimeType || "video/webm").split(";")[0];
+    const ext = mime.includes("mp4") ? "mp4" : "webm";
+    const blob = new Blob(rp.chunks, { type: mime });
+    if (blob.size < 20000) return;
+    const file = new File([blob], `live.${ext}`, { type: mime });
+    const path = `${uid}/live-${sid}.${ext}`;
+    try {
+      toast("Saving your live video…");
+      await uploadFile(path, file, null);
+      let thumbUrl = null;
+      const thumb = await makeThumbnail(file).catch(() => null);
+      if (thumb) {
+        try {
+          const tp = `${uid}/live-${sid}-thumb.jpg`;
+          await uploadFile(tp, thumb, null);
+          thumbUrl = publicUrl(tp);
+        } catch { thumbUrl = null; }
+      }
+      const { error } = await sb.from("videos").insert({
+        id: crypto.randomUUID(),
+        owner_id: uid,
+        handle: S.handle,
+        title: title || "Live",
+        caption: "",
+        sound: "Live",
+        tone: 0,
+        media_type: "video",
+        src: publicUrl(path),
+        thumbnail_url: thumbUrl,
+        hashtags: [],
+        subscribers_only: false,
+        is_private: false,
+        live_session_id: sid,
+      });
+      if (error) throw error;
+      toast("Live video saved to your Live tab");
+    } catch (err) {
+      toast("Could not save the live video: " + err.message);
+    }
+  }
+
   // One LiveKit connection. Hosts and accepted co-hosts publish camera and microphone.
   async function connectRoom(info, role) {
     const room = new LK.Room({ adaptiveStream: true, dynacast: true });
@@ -1112,7 +1196,15 @@
         try { m = JSON.parse(dec.decode(payload)); } catch { return; }
         handleLiveMessage(m, participant);
       })
-      .on(LK.RoomEvent.Disconnected, () => { if (liveState && liveState.open) closeLive("The live connection ended."); });
+      .on(LK.RoomEvent.Disconnected, () => {
+        if (room !== liveRoom || !liveState || !liveState.open) return;
+        liveState.retries = (liveState.retries || 0) + 1;
+        if (liveState.retries <= 3) {
+          setTimeout(() => { if (liveState && liveState.open) reconnectAs(liveState.role); }, 1500 * liveState.retries);
+        } else {
+          closeLive("The live connection ended.");
+        }
+      });
     await room.connect(info.url, info.token);
     if (role !== "viewer" && info.canPublish) {
       await room.localParticipant.enableCameraAndMicrophone();
@@ -1120,6 +1212,7 @@
       if (pub && pub.track) addTile(S.user.id, "You", pub.track);
     }
     updateViewers();
+    if (liveState) liveState.retries = 0;
   }
 
   async function openLiveRoom(sessionId, role) {
@@ -1131,7 +1224,7 @@
       return toast(err.message);
     }
     closeLive(null, true);
-    liveState = { id: sessionId, role, hostId: info.hostId, expiresAt: Number(info.expiresAt), timer: null, facing: "user", tiles: new Map(), open: true };
+    liveState = { id: sessionId, role, hostId: info.hostId, title: info.title, expiresAt: Number(info.expiresAt), timer: null, facing: "user", tiles: new Map(), open: true, retries: 0, replay: null };
     const overlay = document.createElement("section");
     overlay.id = "live";
     overlay.className = "absolute inset-0 z-[70] flex flex-col bg-black text-white";
@@ -1201,6 +1294,11 @@
     }
     liveState.timer = setInterval(tickTimer, 1000);
     tickTimer();
+    if (role === "host") {
+      const rp = startReplayRecording(liveRoom);
+      liveState.replay = rp;
+      if (rp) setTimeout(() => { if (rp.rec.state !== "inactive") rp.rec.stop(); }, 15 * 60000);
+    }
     if (role === "host") toast("You are live");
   }
 
@@ -1456,6 +1554,9 @@
     if (liveState) {
       liveState.open = false;
       clearInterval(liveState.timer);
+      if (liveState.role === "host" && liveState.replay && S.user) {
+        saveReplay(liveState.replay, liveState.id, liveState.title, S.user.id);
+      }
     }
     const room = liveRoom;
     liveRoom = null;
@@ -1789,7 +1890,7 @@
     if (!S.user || S.view !== "home") return;
     try {
       const { videos, mine } = await fetchVideos();
-      S.videos = videos.filter((v) => !(v.storyUntil > Date.now()));
+      S.videos = videos.filter((v) => !(v.storyUntil > Date.now()) && !v.liveId);
       S.likedIds = mine;
       renderFeedSync();
     } catch (err) {
@@ -2523,7 +2624,7 @@
     if (own) {
       const openEdit = () => openEditProfile({ handle, note: prof.note });
       $("#pedit").addEventListener("click", openEdit);
-      $("#pnote").addEventListener("click", openEdit);
+      $("#pnote").addEventListener("click", () => openNoteSheet(prof.note));
       $("#pedit-top").addEventListener("click", openEdit);
       $("#pmsg").addEventListener("click", () => go("messages"));
       $("#padd-name")?.addEventListener("click", openEdit);
@@ -2565,7 +2666,7 @@
         ring.addEventListener("click", () => openProfileMenu(ownerId, false));
       }
     }
-    const posts = vids.filter((v) => !v.storyUntil && !v.isPrivate);
+    const posts = vids.filter((v) => !v.storyUntil && !v.isPrivate && !v.liveId);
     const privates = vids.filter((v) => !v.storyUntil && v.isPrivate);
     S.profileVideos = { posts, stories, privates };
 
@@ -2616,20 +2717,21 @@
     if (tab === "private") { list = data.privates; empty = "Only you can see private posts. Tick Only me when you post."; }
     if (tab === "live") {
       $("#pgrid").innerHTML = `<p class="col-span-3 py-8 text-center text-sm text-zinc-500">Loading...</p>`;
-      const { data: rows, error } = await sb.from("live_sessions").select("id, title, started_at, ended_at")
-        .eq("host_id", S.profileOwnerId).not("ended_at", "is", null).order("started_at", { ascending: false }).limit(60);
+      const { data: rows, error } = await sb.from("videos").select("*")
+        .eq("owner_id", S.profileOwnerId).not("live_session_id", "is", null).order("created_at", { ascending: false }).limit(60);
       if (S.profileTab !== tab) return;
       if (error) {
         $("#pgrid").innerHTML = `<p class="col-span-3 px-4 py-8 text-center text-sm text-zinc-500">Could not load: ${esc(error.message)}</p>`;
         return;
       }
-      $("#pgrid").innerHTML = (rows || []).length
-        ? `<div class="col-span-3 w-full space-y-2 px-3">${rows.map((r) => {
-            const mins = Math.max(1, Math.round((Number(r.ended_at) - Number(r.started_at)) / 60000));
-            return `<div class="rounded-xl bg-zinc-900 p-3 text-sm"><b class="block">${esc(r.title || "Live")}</b>
-              <span class="text-xs text-zinc-400">${new Date(Number(r.started_at)).toLocaleDateString()} · ${mins} min</span></div>`;
-          }).join("")}</div>`
-        : `<p class="col-span-3 px-4 py-8 text-center text-sm text-zinc-500">No past lives yet.</p>`;
+      const replays = (rows || []).map((r) => normalize(r, null));
+      $("#pgrid").innerHTML = replays.length
+        ? replays.map((v) => `<button data-replay="${esc(v.id)}" class="relative aspect-[9/16] overflow-hidden rounded bg-zinc-800">
+            ${v.thumbUrl ? `<img src="${esc(v.thumbUrl)}" loading="lazy" alt="" class="h-full w-full object-cover" />` : ""}
+            <span class="absolute left-1 top-1 rounded bg-zing-pink px-1.5 py-0.5 text-[10px] font-bold">Live Stream Video</span>
+          </button>`).join("")
+        : `<p class="col-span-3 px-4 py-8 text-center text-sm text-zinc-500">No live videos yet. When you end a live, it is saved here.</p>`;
+      S.liveReplays = replays;
       return;
     }
     if (tab === "saved" || tab === "liked") {
@@ -2683,6 +2785,26 @@
     $("#sheet-panel").querySelectorAll("[data-person]").forEach((b) =>
       b.addEventListener("click", () => { closeSheet(); go("profile", { ownerId: b.dataset.person }); }),
     );
+  }
+
+  // Notes (Instagram style): a short note on your profile, visible to everyone.
+  function openNoteSheet(current) {
+    openSheet(`
+      <div class="flex flex-col gap-3 p-4 text-zinc-100">
+        <div class="flex items-center justify-between"><b class="text-lg">Share a note</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
+        <p class="text-sm text-zinc-400">Up to 60 characters. Everyone who opens your profile can see it.</p>
+        <textarea id="note-in" maxlength="60" rows="2" class="input" placeholder="What's up?">${esc(current || "")}</textarea>
+        <p id="note-msg" class="min-h-5 text-sm text-zinc-400"></p>
+        <button id="note-save" class="btn-primary">Share</button>
+      </div>`);
+    $("#note-save").addEventListener("click", async () => {
+      const note = $("#note-in").value.trim() || null;
+      const { error } = await sb.from("profiles").update({ note }).eq("id", S.user.id);
+      if (error) return ($("#note-msg").textContent = error.message);
+      closeSheet();
+      toast("Note shared");
+      renderProfile(S.user.id);
+    });
   }
 
   // Edit profile: photo, cover, username and note. Photos are uploaded to your own folder.
@@ -3206,6 +3328,12 @@
       const vid = slide.querySelector("video");
       if (!vid) return;
       vid.paused ? vid.play().catch(() => {}) : vid.pause();
+      return;
+    }
+    const replay = e.target.closest("[data-replay]");
+    if (replay) {
+      const v = (S.liveReplays || []).find((x) => x.id === replay.dataset.replay);
+      if (v) openVideoPlayer(v);
       return;
     }
     const storyTile = e.target.closest("[data-story]");
