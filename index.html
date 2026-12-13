@@ -2282,6 +2282,7 @@
   async function renderProfile(ownerId) {
     const own = ownerId === S.user.id;
     S.profileTab = S.profileTab || "reels";
+    S.profileOwnerId = ownerId;
     const [profRes, followingNow] = await Promise.all([
       sb.from("profiles").select("handle, display_name, avatar_url, cover_url, note").eq("id", ownerId).maybeSingle(),
       own ? Promise.resolve(false) : isFollowing(ownerId),
@@ -2415,6 +2416,15 @@
     return ids.map((id) => out.get(id)).filter(Boolean);
   }
 
+  // Story tile: a thumbnail and the hours left. Tapping it opens the story viewer for this person only.
+  function storyTileHtml(v) {
+    const hours = Math.max(1, Math.ceil((v.storyUntil - Date.now()) / 3600000));
+    return `<button data-story="${esc(v.id)}" class="relative aspect-[9/16] overflow-hidden rounded bg-zinc-800" aria-label="Open story">
+      ${v.thumbUrl ? `<img src="${esc(v.thumbUrl)}" loading="lazy" alt="" class="h-full w-full object-cover" />` : ""}
+      <span class="absolute bottom-1 left-1 rounded bg-black/50 px-1.5 py-0.5 text-[11px] font-bold">${hours}h left</span>
+    </button>`;
+  }
+
   // Posts = public posts. Reels = videos only. Story = active 24-hour stories. Private = owner only.
   // Saved and Liked are loaded when the tab is opened.
   async function paintProfileGrid() {
@@ -2453,7 +2463,7 @@
       if (S.profileTab !== tab) return; // the user moved to another tab while loading
     }
     $("#pgrid").innerHTML = list.length
-      ? list.map((v) => tileHtml(v, "♥", v.likeCount)).join("")
+      ? list.map((v) => (tab === "story" ? storyTileHtml(v) : tileHtml(v, "♥", v.likeCount))).join("")
       : `<p class="col-span-3 px-4 py-8 text-center text-sm text-zinc-500">${empty}</p>`;
   }
 
@@ -2887,6 +2897,8 @@
       vid.paused ? vid.play().catch(() => {}) : vid.pause();
       return;
     }
+    const storyTile = e.target.closest("[data-story]");
+    if (storyTile) return openStoryViewer(S.profileOwnerId);
     const open = e.target.closest("[data-open]");
     if (open) return go("home", { focusId: open.dataset.open });
     if (e.target.closest('[data-action="upload"]')) return openUpload();
