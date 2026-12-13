@@ -668,8 +668,8 @@
       $("#se-layer").innerHTML = st.items.map((it, i) => {
         const ring = st.sel === i ? "outline outline-2 outline-white rounded-lg" : "";
         return it.kind === "text"
-          ? `<div data-i="${i}" class="se-item pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 cursor-move select-none whitespace-nowrap px-1 font-bold ${ring}" style="left:${it.x}%;top:${it.y}%;color:${it.color};font-size:${(it.size / 100) * stage().clientWidth}px;text-shadow:0 1px 3px rgba(0,0,0,.35)">${esc(it.text)}</div>`
-          : `<div data-i="${i}" class="se-item pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 cursor-move select-none leading-none ${ring}" style="left:${it.x}%;top:${it.y}%;font-size:${(it.size / 100) * stage().clientWidth}px">${it.emoji}</div>`;
+          ? `<div data-i="${i}" class="se-item pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 cursor-move select-none whitespace-nowrap px-1 font-bold ${ring}" style="left:${it.x}%;top:${it.y}%;color:${it.color};font-size:${(it.size / 100) * stage().clientWidth}px;text-shadow:0 1px 3px rgba(0,0,0,.35)">${esc(it.text)}${st.sel === i ? `<button data-del="${i}" class="pointer-events-auto absolute -right-3 -top-3 flex h-6 w-6 items-center justify-center rounded-full bg-black text-sm leading-none text-white" aria-label="Remove">×</button>` : ""}</div>`
+          : `<div data-i="${i}" class="se-item pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 cursor-move select-none leading-none ${ring}" style="left:${it.x}%;top:${it.y}%;font-size:${(it.size / 100) * stage().clientWidth}px">${it.emoji}${st.sel === i ? `<button data-del="${i}" class="pointer-events-auto absolute -right-3 -top-3 flex h-6 w-6 items-center justify-center rounded-full bg-black text-sm leading-none text-white" aria-label="Remove">×</button>` : ""}</div>`;
       }).join("");
       paintSelBar();
     };
@@ -704,6 +704,7 @@
     // Dragging text and stickers on the preview
     let drag = null;
     $("#se-layer").addEventListener("pointerdown", (e) => {
+      if (e.target.closest("[data-del]")) return;
       const el = e.target.closest(".se-item");
       if (!el) { st.sel = null; paintLayer(); return; }
       st.sel = Number(el.dataset.i);
@@ -721,6 +722,14 @@
       if (el) { el.style.left = it.x + "%"; el.style.top = it.y + "%"; }
     });
     const endDrag = () => { drag = null; };
+    $("#se-layer").addEventListener("click", (e) => {
+      const del = e.target.closest("[data-del]");
+      if (!del) return;
+      st.items.splice(Number(del.dataset.del), 1);
+      st.sel = null;
+      drag = null;
+      paintLayer();
+    });
     $("#se-layer").addEventListener("pointerup", endDrag);
     $("#se-layer").addEventListener("pointercancel", endDrag);
 
@@ -756,7 +765,7 @@
         panel.innerHTML = `<div class="grid grid-cols-5 gap-2 rounded-xl bg-pink-50 p-3">${STICKERS.map((e) => `<button data-emoji="${e}" class="rounded-lg bg-white py-2 text-2xl">${e}</button>`).join("")}</div>`;
         panel.querySelectorAll("[data-emoji]").forEach((b) => b.addEventListener("click", () => {
           const n = st.items.filter((i) => i.kind === "sticker").length;
-          st.items.push({ kind: "sticker", emoji: b.dataset.emoji, size: 10, x: 25 + (n % 3) * 25, y: 35 + (Math.floor(n / 3) % 4) * 14 });
+          st.items.push({ kind: "sticker", emoji: b.dataset.emoji, size: 10, x: 30 + (n % 3) * 14, y: 40 + Math.floor(n / 3) * 12 });
           st.sel = st.items.length - 1;
           paintLayer();
         }));
@@ -995,11 +1004,18 @@
       try {
         let toSend = st.file;
         if (st.isImage) {
-          const blob = await bakePhoto();
-          toSend = new File([blob], "story.jpg", { type: "image/jpeg" });
+          let blob = null;
+          try { blob = await bakePhoto(); } catch { blob = null; }
+          toSend = blob ? new File([blob], "story.jpg", { type: "image/jpeg" }) : st.file;
         } else {
           msg("Preparing video. This takes about as long as the video.");
-          toSend = await bakeVideo();
+          try {
+            toSend = await bakeVideo();
+            if (!toSend || toSend.size < 2000) throw new Error("empty recording");
+          } catch {
+            toSend = st.file;
+            toast("Posting the original video. Text and filter are not added this time.");
+          }
         }
         await publish(toSend, { description: "", subscribersOnly: false, private: false, story: true }, (p) => msg(`Sharing... ${Math.round(p * 100)}%`));
         if (st.audio) st.audio.pause();
