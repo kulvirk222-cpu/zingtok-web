@@ -1379,7 +1379,7 @@
     $("#sheet-panel").querySelectorAll("[data-gift]").forEach((b) => b.addEventListener("click", async () => {
       const [name, cost, emoji] = GIFTS[Number(b.dataset.gift)];
       b.disabled = true;
-      const { data: left, error } = await sb.rpc("send_gift", { p_session: liveState.id, p_to: $("#gift-to").value, p_amount: cost });
+      const { data: left, error } = await sb.rpc("send_gift", { p_session: liveState.id, p_to: $("#gift-to").value, p_gift: name });
       b.disabled = false;
       if (error) return ($("#gift-msg").textContent = error.message);
       if ($("#gift-bal")) $("#gift-bal").textContent = fmt(left);
@@ -2707,6 +2707,7 @@
       ]],
       ["Creator", [
         ["Dashboard", () => { closeSheet(); go("dashboard"); }],
+        ["Payments & Earnings", () => settingsPage("earnings")],
         ["Points wallet", () => settingsPage("wallet")],
         ["Monetize", () => settingsPage("monetize")],
       ]],
@@ -2799,6 +2800,58 @@
       wireBack();
       $("#view") && document.querySelectorAll("[data-unblock]").forEach((b) =>
         b.addEventListener("click", async () => { await toggleBlock(b.dataset.unblock); settingsPage("blocked"); }));
+    }
+
+    if (name === "earnings") {
+      const { data: prof } = await sb.from("profiles").select("handle, display_name").eq("id", S.user.id).maybeSingle();
+      const { count: followers } = await sb.from("follows").select("follower_id", { count: "exact", head: true }).eq("followed_id", S.user.id);
+      const { data: catalog } = await sb.from("gift_catalog").select("name, points, min_followers").order("points", { ascending: true });
+      const periods = [[7, "7 days"], [14, "14 days"], [30, "30 days"], [0, "This month"]];
+      let days = 7;
+      shell("Payments & Earnings", `
+        <div class="rounded-xl bg-white p-4 text-sm">
+          <p class="text-lg font-extrabold">${esc(prof?.display_name || prof?.handle || "@you")}</p>
+          <p class="text-zinc-500">${esc(prof?.handle || "")} · ${fmt(followers ?? 0)} followers</p>
+          <p class="mt-2 text-xs text-zinc-500">Points only. Points are not real money yet.</p>
+        </div>
+        <div id="earn-filters" class="flex flex-wrap gap-2 text-sm"></div>
+        <div id="earn-body" class="space-y-3"></div>`);
+      wireBack();
+      const drawFilters = () => {
+        $("#earn-filters").innerHTML = periods.map(([d, label]) =>
+          `<button data-period="${d}" class="${d === days ? "bg-zing-pink text-white" : "btn-ghost"} rounded-full px-3 py-1">${label}</button>`).join("");
+        $("#earn-filters").querySelectorAll("[data-period]").forEach((b) => b.addEventListener("click", () => { days = Number(b.dataset.period); load(); }));
+      };
+      const load = async () => {
+        drawFilters();
+        const body = $("#earn-body");
+        body.innerHTML = `<p class="text-sm text-zinc-400">Loading…</p>`;
+        const { data: e, error } = await sb.rpc("earnings_summary", { p_days: days });
+        if (error) { body.innerHTML = `<p class="text-sm text-zinc-400">Could not load: ${esc(error.message)}</p>`; return; }
+        const total = Number(e.host_points || 0) + Number(e.cohost_points || 0);
+        const gifts = e.gifts || [];
+        const byName = Object.fromEntries(gifts.map((g) => [g.gift, g]));
+        const locked = (catalog || []).map((g) => {
+          const ok = (followers ?? 0) >= g.min_followers;
+          const got = byName[g.name];
+          return `<div class="flex items-center justify-between rounded-xl bg-white p-3 text-sm ${ok ? "" : "blur-sm select-none"}">
+            <span><b>${esc(g.name)}</b> · ${g.points} points</span>
+            <span class="text-zinc-500">${ok ? `earned ${fmt(got ? got.points : 0)}` : `unlocks at ${g.min_followers} followers`}</span></div>`;
+        }).join("");
+        body.innerHTML = `
+          <div class="grid grid-cols-3 gap-2 text-center text-sm">
+            <div class="rounded-xl bg-white p-3"><b class="block text-lg">${fmt(e.host_points || 0)}</b>Live points<br><span class="text-xs text-zinc-500">as host</span></div>
+            <div class="rounded-xl bg-white p-3"><b class="block text-lg">${fmt(e.cohost_points || 0)}</b>Stream points<br><span class="text-xs text-zinc-500">as co-host</span></div>
+            <div class="rounded-xl bg-white p-3"><b class="block text-lg">${fmt(total)}</b>Total</div>
+          </div>
+          <p class="text-sm font-bold">Gifts received</p>
+          ${gifts.length
+            ? gifts.map((g) => `<div class="flex justify-between rounded-xl bg-white p-3 text-sm"><span>${esc(g.gift)} × ${fmt(g.count)}</span><span>${fmt(g.points)} points</span></div>`).join("")
+            : `<p class="text-sm text-zinc-500">No gifts in this period.</p>`}
+          <p class="text-sm font-bold">Gift catalog</p>
+          ${locked}`;
+      };
+      load();
     }
 
     if (name === "wallet") {
