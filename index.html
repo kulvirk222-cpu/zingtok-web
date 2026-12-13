@@ -143,6 +143,7 @@
   const publicUrl = (path) => `${SUPABASE.url}/storage/v1/object/public/${BUCKET}/${encodePath(path)}`;
 
   const ICON = {
+    chat: '<svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M21 12a8 8 0 01-11.6 7.1L4 20l1-4.6A8 8 0 1121 12z"/></svg>',
     pencil: '<svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg>',
     friends: '<svg viewBox="0 0 24 24" class="h-6 w-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.3-5 6.5-5s5.7 1.5 6.5 5"/><circle cx="17" cy="9" r="2.5"/><path d="M16.5 14.6c2.5.2 4.2 1.6 5 4.4"/></svg>',
     camera: '<svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 7h3l2-3h6l2 3h3v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
@@ -272,7 +273,7 @@
       xhr.setRequestHeader("Authorization", `Bearer ${token}`);
       xhr.setRequestHeader("apikey", SUPABASE.anonKey);
       xhr.setRequestHeader("x-upsert", "false");
-      xhr.setRequestHeader("Content-Type", file.type);
+      xhr.setRequestHeader("Content-Type", (file.type || "application/octet-stream").split(";")[0]);
       xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
       xhr.onload = () => {
         if (xhr.status >= 200 && xhr.status < 300) return resolve();
@@ -952,7 +953,7 @@
       rec.onstop = () => {
         ac.close();
         extras.forEach((a) => a.pause());
-        const mime = rec.mimeType || "video/webm";
+        const mime = (rec.mimeType || "video/webm").split(";")[0];
         resolve(new File(chunks, mime.includes("mp4") ? "story.mp4" : "story.webm", { type: mime }));
       };
 
@@ -1599,6 +1600,38 @@
     $("#sheet").style.zIndex = "80";
   }
 
+  // Inbox: one row per person you have messaged, newest first. Tapping a row opens the chat.
+  async function renderChatList() {
+    const box = $("#inbox-chats");
+    if (!box) return;
+    const { data, error } = await sb.from("messages").select("from_id, to_id, text, created_at")
+      .or(`from_id.eq.${S.user.id},to_id.eq.${S.user.id}`).order("created_at", { ascending: false }).limit(300);
+    if (S.view !== "inbox") return;
+    if (error) { box.innerHTML = `<p class="text-sm text-zinc-500">Could not load messages: ${esc(error.message)}</p>`; return; }
+    const latest = new Map();
+    for (const m of data || []) {
+      const other = m.from_id === S.user.id ? m.to_id : m.from_id;
+      if (!latest.has(other)) latest.set(other, m);
+    }
+    const ids = [...latest.keys()].filter((id) => !blocked.has(id));
+    let people = {};
+    if (ids.length) {
+      const { data: ps } = await sb.from("profiles").select("id, handle, avatar_url").in("id", ids);
+      people = Object.fromEntries((ps || []).map((p) => [p.id, p]));
+    }
+    box.innerHTML = `<p class="text-sm font-bold">Messages</p>` + (ids.length
+      ? ids.map((id) => {
+          const p = people[id] || { handle: "@user" };
+          const m = latest.get(id);
+          return `<button data-chat="${esc(id)}" data-handle="${esc(p.handle)}" class="flex w-full items-center gap-3 rounded-xl bg-white p-3 text-left">
+            <span class="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-zing-pink to-zing-cyan font-bold text-white">${p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" class="h-full w-full object-cover" />` : esc((p.handle || "?").replace("@", "").charAt(0).toUpperCase())}</span>
+            <span class="min-w-0 flex-1"><b class="block truncate">${esc(p.handle)}</b>
+              <span class="block truncate text-xs text-zinc-500">${m.from_id === S.user.id ? "You: " : ""}${esc(m.text)}</span></span></button>`;
+        }).join("")
+      : `<p class="text-sm text-zinc-500">No messages yet. Open someone's profile and tap Message.</p>`);
+    box.querySelectorAll("[data-chat]").forEach((b) => b.addEventListener("click", () => openChat(b.dataset.chat, b.dataset.handle)));
+  }
+
   // Story bubbles at the top of Inbox: people you follow who have an active story.
   async function renderStoryBar() {
     const box = $("#inbox-stories");
@@ -2186,6 +2219,7 @@
           <span><span class="block font-bold">Your Story</span><span class="text-sm text-zinc-500">Share a moment for 24 hours</span></span>
         </button>
         <div id="inbox-stories" class="flex gap-3 overflow-x-auto pb-1"></div>
+        <div id="inbox-chats" class="space-y-2"></div>
         <div>
           <p class="mb-2 text-sm font-bold">Notifications</p>
           <ul id="act" class="space-y-3"></ul>
@@ -2205,6 +2239,7 @@
 
     renderActivityInto();
     renderStoryBar();
+    renderChatList();
     const rel = await relationSets();
 
     const { data: viewers, error } = await sb.rpc("profile_viewers", { p_days: 30 });
@@ -2315,6 +2350,7 @@
         </div>
         <div class="relative z-20 flex items-center justify-end px-4 pt-3">
           <div class="flex items-center gap-4">
+            ${own ? `<button id="pmsg" class="p-1" aria-label="Messages">${ICON.chat}</button>` : ""}
             ${own ? `<button id="pedit-top" class="p-1" aria-label="Edit profile">${ICON.pencil}</button>` : ""}
             ${own ? `<button id="psearch" class="p-1" aria-label="Search">${ICON.search}</button>
             <button id="pmenu" class="p-1" aria-label="Menu">${ICON.menuLines}</button>` : ""}
@@ -2380,6 +2416,7 @@
       $("#pedit").addEventListener("click", openEdit);
       $("#pnote").addEventListener("click", openEdit);
       $("#pedit-top").addEventListener("click", openEdit);
+      $("#pmsg").addEventListener("click", () => go("inbox"));
       $("#padd-name")?.addEventListener("click", openEdit);
       $("#open-dash").addEventListener("click", () => go("dashboard"));
       $("#pstory").addEventListener("click", () => openUpload(true));
