@@ -2313,8 +2313,7 @@
         <div class="relative h-32 w-full bg-gradient-to-r from-zing-pink/50 to-zing-violet/60">
           ${prof.cover_url ? `<img src="${esc(prof.cover_url)}" alt="" class="h-full w-full object-cover" />` : ""}
         </div>
-        <div class="flex items-center justify-between px-4 pt-3">
-          <b class="text-lg">${esc(handle)}</b>
+        <div class="relative z-20 flex items-center justify-end px-4 pt-3">
           <div class="flex items-center gap-4">
             ${own ? `<button id="pedit-top" class="p-1" aria-label="Edit profile">${ICON.pencil}</button>` : ""}
             ${own ? `<button id="psearch" class="p-1" aria-label="Search">${ICON.search}</button>
@@ -2359,7 +2358,7 @@
                <button id="p-more" class="mt-2 w-full text-center text-xs underline text-zinc-400">Block or report</button>
              </div>`}
 
-        <div class="mt-5 flex gap-1 overflow-x-auto border-t border-zinc-800 text-sm">
+        <div class="mt-5 flex justify-evenly border-t border-zinc-800 text-sm">
           ${(own
             ? [["reels", "Reels"], ["story", "Story"], ["live", "Live"], ["saved", "Saved"]]
             : [["reels", "Reels"], ["story", "Story"], ["live", "Live"]]
