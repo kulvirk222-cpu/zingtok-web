@@ -639,25 +639,19 @@
           </div>
           <input id="se-file" type="file" accept="video/mp4,video/webm,video/quicktime,image/jpeg,image/png" class="hidden" />
           <p id="se-msg" class="min-h-5 text-center text-sm text-zinc-500"></p>
-          <div class="grid grid-cols-5 gap-2 text-center text-xs">
-            <button data-tool="aa" class="se-tool btn-ghost py-2">Aa</button>
-            <button data-tool="sticker" class="se-tool btn-ghost py-2">Sticker</button>
-            <button data-tool="crop" class="se-tool btn-ghost py-2">Crop</button>
-            <button data-tool="music" class="se-tool btn-ghost py-2">Music</button>
-            <button data-tool="voice" class="se-tool btn-ghost py-2">Voice</button>
+          <div class="grid grid-cols-1 gap-2 text-center text-sm">
+            <button data-tool="sticker" class="se-tool btn-ghost py-2">Emoji</button>
           </div>
-          <div id="se-selbar"></div>
           <div id="se-panel"></div>
           <div>
             <p class="mb-1 text-xs font-bold text-zinc-500">Filter</p>
             <div id="se-filters" class="flex gap-2 overflow-x-auto"></div>
           </div>
-          <p id="se-note" class="text-xs text-zinc-500"></p>
         </div>
       </div>`);
 
     const msg = (t) => ($("#se-msg").textContent = t);
-    const note = (t) => ($("#se-note").textContent = t);
+    const note = () => {};
     const stage = () => $("#se-stage");
 
     const chips = (id, names, current, onPick) => {
@@ -819,16 +813,6 @@
           }
         });
         $("#se-play").addEventListener("click", () => { if (st.voiceUrl) new Audio(st.voiceUrl).play().catch(() => {}); });
-      }
-      if (st.panel === "aa" || st.panel === "sticker" || st.panel === "music" || st.panel === "voice") {
-        // a delete button for the selected text or sticker
-        panel.insertAdjacentHTML("beforeend", `<button id="se-del" class="btn-ghost mt-2 w-full">Remove selected text or sticker</button>`);
-        $("#se-del").addEventListener("click", () => {
-          if (st.sel === null) return msg("Tap a text or sticker on the preview first.");
-          st.items.splice(st.sel, 1);
-          st.sel = null;
-          paintLayer();
-        });
       }
     };
     document.querySelectorAll(".se-tool").forEach((b) => b.addEventListener("click", () => setPanel(b.dataset.tool)));
@@ -1468,6 +1452,8 @@
     return new Set((data || []).map((r) => r.owner_id));
   }
 
+  const STORY_EMOJIS = ["❤️", "😂", "😮", "😢", "👏", "🔥"];
+
   // Opens one person's active stories one after another. Photos show 5 seconds; videos play to the end.
   async function openStoryViewer(ownerId) {
     const { data, error } = await sb.from("videos").select("*").eq("owner_id", ownerId)
@@ -1481,15 +1467,15 @@
     ov.id = "storyview";
     ov.className = "absolute inset-0 z-[75] flex flex-col bg-black text-white";
     ov.innerHTML = `
-      <div class="absolute left-2 right-2 top-2 z-20 flex gap-1" id="sv-bars"></div>
-      <div class="absolute left-3 top-6 z-20 flex items-center gap-2 text-sm font-bold">
-        <span>${esc(items[0].username ? "@" + items[0].username : "")}</span>
-        <span class="text-xs text-zinc-300" id="sv-when"></span>
+      <div class="absolute left-2 right-2 top-2 z-30 flex gap-1" id="sv-bars"></div>
+      <div class="absolute left-3 top-6 z-30 flex items-center gap-2 text-sm font-bold">
+        <span>${esc("@" + items[0].username)}</span><span class="text-xs text-zinc-300" id="sv-when"></span>
       </div>
-      <button id="sv-close" class="absolute right-3 top-6 z-20 rounded-full bg-black/50 px-3 py-1 text-sm">Close</button>
+      <button id="sv-close" class="absolute right-3 top-6 z-30 rounded-full bg-black/50 px-3 py-1 text-sm">Close</button>
       <div id="sv-media" class="absolute inset-0"></div>
-      <button id="sv-prev" class="absolute inset-y-0 left-0 z-10 w-1/3" aria-label="Previous"></button>
-      <button id="sv-next" class="absolute inset-y-0 right-0 z-10 w-2/3" aria-label="Next"></button>`;
+      <button id="sv-prev" class="absolute inset-y-0 left-0 z-10 w-1/4" aria-label="Previous"></button>
+      <button id="sv-next" class="absolute inset-y-0 right-0 z-10 w-1/4" aria-label="Next"></button>
+      <div id="sv-bottom" class="absolute inset-x-0 bottom-0 z-30 space-y-2 bg-gradient-to-t from-black/80 to-transparent p-3"></div>`;
     $("#app").appendChild(ov);
 
     let i = 0;
@@ -1499,6 +1485,49 @@
       ov.querySelectorAll("video").forEach((v) => v.pause());
       ov.remove();
     };
+    const next = () => { if (i + 1 < items.length) { i++; show(); } else close(); };
+    const prev = () => { if (i > 0) { i--; show(); } };
+
+    // The bottom bar: for the owner, views and likes with an arrow; for others, heart, emojis and a message box.
+    const paintBottom = (it) => {
+      const bottom = $("#sv-bottom");
+      if (it.ownerId === S.user.id) {
+        bottom.innerHTML = `<div class="flex items-center justify-between text-sm">
+            <span id="sv-counts">Loading…</span>
+            <button id="sv-up" class="rounded-full bg-white/20 px-4 py-2 font-bold" aria-label="Story activity">▲ Activity</button>
+          </div>`;
+        $("#sv-up").addEventListener("click", () => openStoryInsights(it.id));
+        sb.rpc("story_insights", { p_video: it.id }).then(({ data: d }) => {
+          const el = $("#sv-counts");
+          if (el && d) el.textContent = `Views ${fmt(d.views)} · Likes ${fmt(d.likes)} · Emojis ${fmt(d.emojis)}`;
+        });
+        return;
+      }
+      bottom.innerHTML = `
+        <div class="flex items-center gap-2">
+          <input id="sv-reply" maxlength="300" placeholder="Send message" class="flex-1 rounded-full bg-white/15 px-4 py-2 text-sm text-white outline-none" />
+          <button id="sv-heart" class="rounded-full bg-white/15 px-3 py-2 text-xl" aria-label="Like">${S.likedIds.has(it.id) ? "❤️" : "🤍"}</button>
+        </div>
+        <div class="flex justify-between">${STORY_EMOJIS.map((e) => `<button data-emo="${e}" class="rounded-full bg-white/15 px-3 py-1 text-xl">${e}</button>`).join("")}</div>`;
+      $("#sv-heart").addEventListener("click", async (e) => {
+        await toggleLike(it.id);
+        e.currentTarget.textContent = S.likedIds.has(it.id) ? "❤️" : "🤍";
+      });
+      bottom.querySelectorAll("[data-emo]").forEach((b) => b.addEventListener("click", async () => {
+        const { error: err } = await sb.from("story_emojis").insert({ id: crypto.randomUUID(), video_id: it.id, user_id: S.user.id, emoji: b.dataset.emo, created_at: Date.now() });
+        toast(err ? "Could not send: " + err.message : "Sent " + b.dataset.emo);
+      }));
+      $("#sv-reply").addEventListener("keydown", async (e) => {
+        if (e.key !== "Enter") return;
+        const text = e.currentTarget.value.trim();
+        if (!text) return;
+        const { error: err } = await sb.from("story_replies").insert({ id: crypto.randomUUID(), video_id: it.id, user_id: S.user.id, handle: S.handle, text, created_at: Date.now() });
+        if (err) return toast("Could not send: " + err.message);
+        e.currentTarget.value = "";
+        toast("Sent");
+      });
+    };
+
     const show = () => {
       clearTimeout(timer);
       const it = items[i];
@@ -1516,13 +1545,41 @@
       } else {
         timer = setTimeout(next, 5000);
       }
+      paintBottom(it);
+      if (it.ownerId !== S.user.id) trackView(it.id);
     };
-    const next = () => { if (i + 1 < items.length) { i++; show(); } else close(); };
-    const prev = () => { if (i > 0) { i--; show(); } };
     $("#sv-close").addEventListener("click", close);
     $("#sv-next").addEventListener("click", next);
     $("#sv-prev").addEventListener("click", prev);
     show();
+  }
+
+  // Owner's activity: views, likes, emojis, who viewed, who liked, and the messages.
+  async function openStoryInsights(videoId) {
+    const { data, error } = await sb.rpc("story_insights", { p_video: videoId });
+    if (error) return toast(error.message);
+    const { data: replies } = await sb.from("story_replies").select("handle, text").eq("video_id", videoId).order("created_at", { ascending: false }).limit(100);
+    const people = (arr) => (arr && arr.length
+      ? arr.map((p) => `<div class="flex items-center gap-2 rounded-lg bg-zinc-800 p-2 text-sm">
+          <span class="h-7 w-7 shrink-0 overflow-hidden rounded-full bg-zinc-600">${p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" class="h-full w-full object-cover" />` : ""}</span>
+          <span>${esc(p.handle || "@user")}</span></div>`).join("")
+      : `<p class="text-sm text-zinc-400">None yet.</p>`);
+    openSheet(`
+      <div class="flex max-h-[85dvh] flex-col gap-3 overflow-y-auto p-4 text-zinc-100">
+        <div class="flex items-center justify-between"><b class="text-lg">Story activity</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
+        <div class="grid grid-cols-3 gap-2 text-center text-sm">
+          <div class="rounded-xl bg-zinc-800 p-2"><b class="block text-lg">${fmt(data.views)}</b>Views</div>
+          <div class="rounded-xl bg-zinc-800 p-2"><b class="block text-lg">${fmt(data.likes)}</b>Likes</div>
+          <div class="rounded-xl bg-zinc-800 p-2"><b class="block text-lg">${fmt(data.emojis)}</b>Emojis</div>
+        </div>
+        <p class="text-sm font-bold">Viewers</p>${people(data.viewers)}
+        <p class="text-sm font-bold">Liked by</p>${people(data.likers)}
+        <p class="text-sm font-bold">Messages</p>
+        ${(replies || []).length
+          ? replies.map((r) => `<p class="rounded-lg bg-zinc-800 p-2 text-sm"><b>${esc(r.handle)}</b> ${esc(r.text)}</p>`).join("")
+          : `<p class="text-sm text-zinc-400">None yet.</p>`}
+      </div>`);
+    $("#sheet").style.zIndex = "80";
   }
 
   // Story bubbles at the top of Inbox: people you follow who have an active story.
