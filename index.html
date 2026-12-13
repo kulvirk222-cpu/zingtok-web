@@ -55,35 +55,27 @@
     <h1 class="text-4xl font-extrabold tracking-tight">ZingTok</h1>
     <p class="text-sm text-zinc-300">Short videos with live likes and comments.</p>
 
-    <div id="g-btn" class="hidden flex justify-center"></div>
-    <button id="auth-google" type="button" class="btn-ghost w-full bg-white font-bold text-black">Continue with Google</button>
-
-    <div class="flex items-center gap-3 text-xs text-zinc-500"><span class="h-px flex-1 bg-zinc-700"></span>or<span class="h-px flex-1 bg-zinc-700"></span></div>
-
     <div class="flex gap-2 text-sm">
       <button data-auth-tab="login" class="chip">Log in</button>
       <button data-auth-tab="signup" class="chip">Create account</button>
     </div>
 
     <div id="auth-login-panel" class="flex flex-col gap-3">
-      <input id="li-email" type="email" placeholder="Email" autocomplete="email" class="input" />
+      <input id="li-id" type="text" placeholder="Email, phone (+91...) or username" autocomplete="username" class="input" />
       <input id="li-password" type="password" placeholder="Password" autocomplete="current-password" class="input" />
       <button id="auth-login-submit" type="button" class="btn-primary">Log in</button>
       <button id="auth-forgot" type="button" class="text-sm underline text-zinc-500">Forgot password?</button>
     </div>
 
     <div id="auth-signup-panel" class="hidden flex-col gap-3">
-      <input id="su-name" maxlength="24" placeholder="Name or username" autocomplete="nickname" class="input" />
-      <input id="su-email" type="email" placeholder="Email" autocomplete="email" class="input" />
+      <input id="su-user" maxlength="24" placeholder="Choose a username" autocomplete="username" class="input" />
+      <input id="su-contact" type="text" placeholder="Email or phone (+91...)" autocomplete="email" class="input" />
       <input id="su-password" type="password" placeholder="Password (6+ characters)" autocomplete="new-password" class="input" />
-      <select id="su-gender" class="input">
-        <option value="">Gender</option>
-        <option value="male">Male</option>
-        <option value="female">Female</option>
-        <option value="other">Other</option>
-      </select>
-      <label class="flex items-start gap-2 text-sm text-zinc-300"><input id="su-18" type="checkbox" class="mt-1" /> I am 18 years or older.</label>
+      <div id="su-otp-box" class="hidden flex-col gap-2">
+        <input id="su-otp" inputmode="numeric" maxlength="8" placeholder="Code sent to your phone" class="input" />
+      </div>
       <button id="auth-signup-submit" type="button" class="btn-primary">Create account</button>
+      <p class="text-xs text-zinc-400">Next, you add your name, gender and confirm you are 18 or older.</p>
     </div>
 
     <p id="auth-msg" class="min-h-5 text-sm text-zing-cyan"></p>
@@ -373,7 +365,7 @@
         const p = await loadProfile(user.id);
         S.handle = p.handle;
         showApp();
-        if (!p.displayName && !signupInProgress) openOnboarding();
+        if (!p.displayName) openOnboarding();
       }
     }, 0);
   });
@@ -410,115 +402,104 @@
     b.addEventListener("click", () => paintAuthTabs(b.dataset.authTab)),
   );
 
-  // ============================ GOOGLE SIGN-IN ============================
-  // The Web client ID comes from the GOOGLE_CLIENT_ID environment variable (through /api/config).
-  // While it is not set, the older redirect sign-in is used.
+  // ============================ LOGIN ============================
+  // One box for email, phone (with country code, like +91...) or username.
+  const looksLikePhone = (v) => /^\+[1-9][0-9]{6,14}$/.test(v.replace(/[\s-]/g, ""));
 
-  function loadGoogleScript() {
-    return new Promise((resolve, reject) => {
-      if (window.google && window.google.accounts && window.google.accounts.id) return resolve();
-      const script = document.createElement("script");
-      script.src = "https://accounts.google.com/gsi/client";
-      script.async = true;
-      script.onload = resolve;
-      script.onerror = () => reject(new Error("Could not load Google sign-in. Check the internet connection."));
-      document.head.appendChild(script);
-    });
+  // Finds the login email for a username. The email is used for sign-in only and is never shown.
+  async function loginEmailFor(text) {
+    const handle = cleanHandle(text);
+    if (!handle) return null;
+    const { data, error } = await sb.rpc("login_email_for_handle", { p_handle: handle });
+    if (error) throw error;
+    return data || null;
   }
 
-  // Google returns a signed ID token. Supabase checks it and creates or finds the account.
-  async function onGoogleCredential(response) {
-    setAuthMsg("Signing in with Google...");
-    const { error } = await sb.auth.signInWithIdToken({ provider: "google", token: response.credential });
-    if (error) setAuthMsg("Google sign-in failed: " + error.message);
-  }
-
-  async function setupGoogleButton() {
-    let GOOGLE_CLIENT_ID = "";
-    try {
-      const r = await fetch("/api/config", { cache: "no-store" });
-      const cfg = await r.json();
-      GOOGLE_CLIENT_ID = cfg.googleClientId || "";
-    } catch {
-      GOOGLE_CLIENT_ID = "";
-    }
-    if (!GOOGLE_CLIENT_ID) return;
-    $("#auth-google").classList.add("hidden");
-    $("#g-btn").classList.remove("hidden");
-    try {
-      await loadGoogleScript();
-      window.google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: onGoogleCredential, auto_select: false });
-      window.google.accounts.id.renderButton($("#g-btn"), { theme: "outline", size: "large", text: "continue_with", width: 320 });
-    } catch (err) {
-      setAuthMsg(err.message);
-    }
-  }
-
-  // Google (fallback when no Client ID is set): a redirect to Google, then back into the app.
-  $("#auth-google").addEventListener("click", async () => {
-    setAuthMsg("Opening Google...");
-    const { error } = await sb.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: "select_account" } },
-    });
-    if (error) setAuthMsg("Google sign-in is not set up yet: " + error.message);
-  });
-
-  // Log in with email and password. No code, no email link.
   $("#auth-login-submit").addEventListener("click", async () => {
-    const email = $("#li-email").value.trim();
+    const id = $("#li-id").value.trim();
     const password = $("#li-password").value;
-    if (!email.includes("@")) return setAuthMsg("Enter your email.");
+    if (!id) return setAuthMsg("Enter your email, phone or username.");
     if (!password) return setAuthMsg("Enter your password.");
-    const { error } = await sb.auth.signInWithPassword({ email, password });
-    if (error) setAuthMsg(/invalid login/i.test(error.message) ? "Email or password is wrong." : friendly(error));
+    let creds;
+    try {
+      if (id.includes("@")) {
+        creds = { email: id };
+      } else if (id.startsWith("+") || /^[0-9]/.test(id)) {
+        if (!looksLikePhone(id)) return setAuthMsg("A phone number needs the country code, like +91 98765 43210.");
+        creds = { phone: id.replace(/[\s-]/g, "") };
+      } else {
+        const email = await loginEmailFor(id);
+        if (!email) return setAuthMsg("No account with that username.");
+        creds = { email };
+      }
+    } catch (err) {
+      return setAuthMsg(friendly(err));
+    }
+    const { error } = await sb.auth.signInWithPassword({ ...creds, password });
+    if (error) setAuthMsg(/invalid login/i.test(error.message) ? "Wrong details or password." : friendly(error));
   });
 
-  // Forgot password: an email with a reset link. Opening the link lets the user choose a new password.
+  // Forgot password: a reset link goes to the account's email.
   $("#auth-forgot").addEventListener("click", async () => {
-    const email = $("#li-email").value.trim();
-    if (!email.includes("@")) return setAuthMsg("Type your email above, then tap Forgot password.");
+    const id = $("#li-id").value.trim();
+    let email = id.includes("@") ? id : null;
+    try {
+      if (!email && id && !id.startsWith("+") && !/^[0-9]/.test(id)) email = await loginEmailFor(id);
+    } catch {
+      email = null;
+    }
+    if (!email) return setAuthMsg("Type your email or username, then tap Forgot password. Phone reset is not available yet.");
     const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
-    setAuthMsg(error ? friendly(error) : "Reset link sent. Open it on this phone to set a new password.");
+    setAuthMsg(error ? friendly(error) : "Reset link sent to your email.");
   });
 
-  // Create an account with email and password. The account opens straight away (Confirm email must be off).
+  // Sign-up: username + email or phone + password. Phone sign-up asks for an SMS code.
+  let pendingPhone = null;
+  async function finishSignup(uid, handle) {
+    const { error } = await sb.from("profiles").update({ handle }).eq("id", uid);
+    if (error) return setAuthMsg("Account created, but the username could not be saved: " + error.message);
+    S.handle = handle;
+  }
+
+  async function verifyPhoneCode() {
+    const token = $("#su-otp").value.trim();
+    if (!token) return setAuthMsg("Enter the code.");
+    const { data, error } = await sb.auth.verifyOtp({ phone: pendingPhone.phone, token, type: "sms" });
+    if (error) return setAuthMsg(friendly(error));
+    await finishSignup(data.user.id, pendingPhone.handle);
+    pendingPhone = null;
+  }
+
   $("#auth-signup-submit").addEventListener("click", async () => {
-    const name = $("#su-name").value.trim();
-    const email = $("#su-email").value.trim();
+    if (pendingPhone) return verifyPhoneCode();
+    const contact = $("#su-contact").value.trim();
     const password = $("#su-password").value;
-    const gender = $("#su-gender").value;
-    const adult = $("#su-18").checked;
-    if (name.length < 2) return setAuthMsg("Enter a name of at least 2 characters.");
-    const handle = cleanHandle(name);
-    if (!handle) return setAuthMsg("Use letters, numbers, _ or . in your name.");
-    if (!email.includes("@")) return setAuthMsg("Enter a valid email.");
+    const handle = cleanHandle($("#su-user").value);
+    if (!handle) return setAuthMsg("Choose a username: letters, numbers, _ or .");
     if (password.length < 6) return setAuthMsg("Password must be at least 6 characters.");
-    if (!gender) return setAuthMsg("Choose a gender option.");
-    if (!adult) return setAuthMsg("You must confirm that you are 18 or older.");
+    let creds;
+    if (contact.includes("@")) creds = { email: contact, password };
+    else if (looksLikePhone(contact)) creds = { phone: contact.replace(/[\s-]/g, ""), password };
+    else return setAuthMsg("Enter an email, or a phone with the country code like +91 98765 43210.");
 
     const { data: taken } = await sb.from("profiles").select("id").eq("handle", handle).maybeSingle();
-    if (taken) return setAuthMsg("That name is taken. Try another.");
+    if (taken) return setAuthMsg("That username is taken. Try another.");
 
-    signupInProgress = true;
-    try {
-      const { data, error } = await sb.auth.signUp({ email, password });
-      if (error) return setAuthMsg(friendly(error));
-      if (!data.session) {
-        return setAuthMsg("Account created, but this project still asks for email confirmation. Turn off Confirm email in Supabase.");
-      }
-      const { error: pErr } = await sb.from("profiles")
-        .update({ handle, display_name: name, gender, is_18_plus: true })
-        .eq("id", data.user.id);
-      if (pErr) return setAuthMsg("Account created, but the profile could not be saved: " + pErr.message);
-      S.handle = handle;
-      toast("Welcome to ZingTok!");
-    } finally {
-      signupInProgress = false;
+    const { data, error } = await sb.auth.signUp(creds);
+    if (error) return setAuthMsg(friendly(error));
+    if (creds.phone) {
+      pendingPhone = { phone: creds.phone, handle };
+      show($("#su-otp-box"), true, "flex");
+      setAuthMsg("We sent a code to your phone. Enter it, then tap Create account.");
+      return;
     }
+    if (!data.session) {
+      return setAuthMsg("Account created. Turn off Confirm email in Supabase, or confirm from your email, then log in.");
+    }
+    await finishSignup(data.user.id, handle);
   });
 
-  // Asked once after Google sign-in, or for an account that has no profile details yet.
+  // Asked once after sign-up, or for an account that has no name yet.
   function openOnboarding() {
     openSheet(`
       <div class="flex flex-col gap-3 p-6">
@@ -539,19 +520,16 @@
     $("#ob-save").addEventListener("click", async () => {
       const name = $("#ob-name").value.trim();
       if (name.length < 2) return ($("#ob-msg").textContent = "Enter at least 2 characters.");
-      const handle = cleanHandle(name);
-      if (!handle) return ($("#ob-msg").textContent = "Use letters, numbers, _ or . in your name.");
       const gender = $("#ob-gender").value;
       if (!gender) return ($("#ob-msg").textContent = "Choose a gender option.");
       if (!$("#ob-18").checked) return ($("#ob-msg").textContent = "You must confirm that you are 18 or older.");
       const city = $("#ob-city").value.trim() || null;
       const { error } = await sb.from("profiles")
-        .update({ handle, display_name: name, city, gender, is_18_plus: true })
+        .update({ display_name: name, city, gender, is_18_plus: true })
         .eq("id", S.user.id);
       if (error) {
         return ($("#ob-msg").textContent = /duplicate|unique/i.test(error.message) ? "That name is taken. Try another." : error.message);
       }
-      S.handle = handle;
       closeSheet();
       toast("Welcome to ZingTok!");
     });
@@ -2848,7 +2826,6 @@
   $("#app").classList.add("light-screen");
   renderNav();
   paintAuthTabs("login");
-  setupGoogleButton();
 </script>
 </body>
 </html>
