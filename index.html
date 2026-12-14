@@ -1328,7 +1328,7 @@
           </div>
           <div class="flex shrink-0 items-center gap-2">
             <button id="lv-more" class="rounded-full bg-black/60 px-3 py-1 text-sm font-bold" aria-label="More options">⋮</button>
-            <button id="lv-close" class="rounded-full bg-black/60 px-3 py-1 text-sm font-bold">${role === "host" ? "End live" : "Leave"}</button>
+            <button id="lv-close" class="rounded-full bg-red-600 px-3 py-1 text-sm font-bold">${role === "host" ? "⏹ End ⌄" : "Leave"}</button>
           </div>
         </div>
         <div id="lv-extend" class="hidden absolute left-3 right-3 top-14 z-20 flex items-center justify-between rounded-xl bg-white p-3 text-zinc-900">
@@ -1337,7 +1337,8 @@
         </div>
         <div id="lv-invite" class="hidden absolute left-3 right-3 top-14 z-20 rounded-xl bg-white p-3 text-zinc-900"></div>
         <div class="absolute right-2 top-20 z-10 flex flex-col items-center gap-3">
-          ${role === "viewer" ? "" : `<button id="lv-mute" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Mute or unmute">🎤</button>
+          ${role === "viewer" ? "" : `<span id="lv-coins" class="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold">🪙 0</span>
+          <button id="lv-mute" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Mute or unmute">🎤</button>
           <button id="lv-cam" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Camera on or off">📹</button>
           <button id="lv-flip" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Switch camera">🔄</button>`}
           <button id="lv-fx" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Filters">✨</button>
@@ -1346,6 +1347,8 @@
         <div id="lv-menu" class="hidden absolute right-16 top-20 z-20 w-56 space-y-2 rounded-xl bg-white p-3 text-sm text-zinc-900 shadow-lg">
           <p class="text-xs font-bold text-zinc-500">Filters</p>
           <div id="lv-filters" class="flex flex-wrap gap-2"></div>
+          <p class="text-xs font-bold text-zinc-500">Face overlays (only you see them)</p>
+          <div id="lv-overlays" class="flex flex-wrap gap-2"></div>
         </div>
         <div id="lv-hearts" class="pointer-events-none absolute inset-0 z-10 overflow-hidden"></div>
         <div id="lv-chat" class="absolute bottom-2 left-3 z-10 flex max-h-[32%] w-[70%] flex-col justify-end gap-1 overflow-hidden text-sm"></div>
@@ -1407,7 +1410,24 @@
     });
     overlay.querySelector("#lv-add")?.addEventListener("click", openAddSheet);
     overlay.querySelector("#lv-extend-btn")?.addEventListener("click", extendLive);
-    const LIVE_FX = { None: "", Warm: "sepia(0.25) saturate(1.2)", Cool: "hue-rotate(20deg) saturate(1.1)", Mono: "grayscale(1)", Vivid: "saturate(1.6) contrast(1.05)", Dreamy: "blur(0.6px) brightness(1.1)", Funny: "hue-rotate(160deg) saturate(2)", Retro: "sepia(0.6) contrast(1.1)" };
+    const LIVE_FX = { None: "", Beauty: "brightness(1.08) contrast(0.95) saturate(1.1) blur(0.4px)", Glow: "brightness(1.15) saturate(1.25)", Warm: "sepia(0.25) saturate(1.2)", Cool: "hue-rotate(20deg) saturate(1.1)", Mono: "grayscale(1)", Vivid: "saturate(1.6) contrast(1.05)", Dreamy: "blur(0.6px) brightness(1.1)", Funny: "hue-rotate(160deg) saturate(2)", Retro: "sepia(0.6) contrast(1.1)" };
+    // Face and head overlays: drawn only on your own screen, like the filters.
+    const LIVE_OVERLAYS = { "👀 Eyes": { emoji: "👀", top: "34%" }, "💋 Lips": { emoji: "💋", top: "58%" }, "🐱 Cat ears": { emoji: "🐱", top: "6%" }, "🌟 Stars": { emoji: "🌟", top: "8%" } };
+    const ovRow = overlay.querySelector("#lv-overlays");
+    ovRow.innerHTML = Object.keys(LIVE_OVERLAYS).map((n) => `<button data-ov="${n}" class="rounded-full bg-zinc-100 px-3 py-1 text-xs text-zinc-800">${n}</button>`).join("");
+    ovRow.querySelectorAll("[data-ov]").forEach((b) => b.addEventListener("click", () => {
+      const tile = liveState.tiles.get(S.user.id);
+      if (!tile) return toast("Turn on your camera first");
+      tile.querySelectorAll(".self-overlay").forEach((el) => el.remove());
+      const cfg = LIVE_OVERLAYS[b.dataset.ov];
+      if (liveState.overlay === b.dataset.ov) { liveState.overlay = null; return; }
+      liveState.overlay = b.dataset.ov;
+      const el = document.createElement("div");
+      el.className = "self-overlay pointer-events-none absolute left-1/2 -translate-x-1/2 text-5xl";
+      el.style.top = cfg.top;
+      el.textContent = cfg.emoji;
+      tile.appendChild(el);
+    }));
     const fxRow = overlay.querySelector("#lv-filters");
     fxRow.innerHTML = Object.keys(LIVE_FX).map((n) => `<button data-fx="${n}" class="rounded-full bg-zinc-100 px-3 py-1 text-xs text-zinc-800">${n}</button>`).join("");
     overlay.querySelector("#lv-more")?.addEventListener("click", () => overlay.querySelector("#lv-menu").classList.toggle("hidden"));
@@ -1465,7 +1485,7 @@
       el.className = "relative overflow-hidden bg-zinc-900";
       el.innerHTML = `<video autoplay playsinline muted class="h-full w-full object-cover"></video>
         <span class="absolute bottom-2 left-2 rounded bg-black/50 px-2 py-0.5 text-xs">${esc(name)}</span>
-        <span data-coins class="absolute right-2 top-2 rounded-full bg-zing-pink px-2 py-0.5 text-xs font-bold">🪙 ${fmt((liveState.coins || {})[identity] || 0)}</span>`;
+`;
       grid.appendChild(el);
       tile = el;
       liveState.tiles.set(identity, el);
@@ -1504,9 +1524,8 @@
     if (!liveState || !identity || !n) return;
     liveState.coins = liveState.coins || {};
     liveState.coins[identity] = (liveState.coins[identity] || 0) + Number(n);
-    const tile = liveState.tiles.get(identity);
-    if (tile) {
-      const badge = tile.querySelector("[data-coins]");
+    if (identity === S.user.id) {
+      const badge = document.getElementById("lv-coins");
       if (badge) badge.textContent = `🪙 ${fmt(liveState.coins[identity])}`;
     }
   }
@@ -1714,7 +1733,7 @@
     }
     const m = Math.floor(left / 60000);
     const sec = Math.floor((left % 60000) / 1000);
-    $("#lv-time").textContent = `${m}:${String(sec).padStart(2, "0")} left`;
+    $("#lv-time").textContent = `${m}:${String(sec).padStart(2, "0")}`;
     if (liveState.role === "host" && left < 5 * 60000) $("#lv-extend").classList.remove("hidden");
   }
 
