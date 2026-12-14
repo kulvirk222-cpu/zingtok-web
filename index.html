@@ -1256,6 +1256,71 @@
     $("#mp-close").addEventListener("click", () => { pop.remove(); leaveLive(); });
   }
 
+  // Face tracking for the filter overlays (on your own screen only). Loads once, on first use.
+  let faceLm = null;
+  let faceLoading = null;
+  async function loadFaceTracker() {
+    if (faceLm) return faceLm;
+    if (!faceLoading) {
+      faceLoading = (async () => {
+        const vision = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm");
+        const fileset = await vision.FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+        const modelAssetPath = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+        try {
+          faceLm = await vision.FaceLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetPath, delegate: "GPU" }, runningMode: "VIDEO", numFaces: 1 });
+        } catch {
+          faceLm = await vision.FaceLandmarker.createFromOptions(fileset, { baseOptions: { modelAssetPath, delegate: "CPU" }, runningMode: "VIDEO", numFaces: 1 });
+        }
+        return faceLm;
+      })();
+    }
+    return faceLoading;
+  }
+
+  function stopFaceTracking() {
+    if (liveState && liveState.faceRaf) { cancelAnimationFrame(liveState.faceRaf); liveState.faceRaf = null; }
+  }
+
+  // Follows your face every frame. The overlay sits on the forehead, the mouth or the eyes, and tilts with your head.
+  function startFaceTracking(kind) {
+    stopFaceTracking();
+    if (!liveState) return;
+    const step = () => {
+      if (!liveState || !liveState.open || !liveState.overlay) return;
+      const tile = liveState.tiles.get(S.user.id);
+      const video = tile && tile.querySelector("video");
+      const el = tile && tile.querySelector(".self-overlay");
+      if (faceLm && video && el && video.readyState >= 2 && video.videoWidth) {
+        const res = faceLm.detectForVideo(video, performance.now());
+        const lm = res.faceLandmarks && res.faceLandmarks[0];
+        if (lm) placeFaceOverlay(tile, video, el, lm, kind);
+      }
+      liveState.faceRaf = requestAnimationFrame(step);
+    };
+    liveState.faceRaf = requestAnimationFrame(step);
+  }
+
+  // Converts face points from the camera picture to the tile (the picture is cropped to fill the tile).
+  function placeFaceOverlay(tile, video, el, lm, kind) {
+    const w = tile.clientWidth, h = tile.clientHeight, vw = video.videoWidth, vh = video.videoHeight;
+    const sc = Math.max(w / vw, h / vh);
+    const ox = (w - vw * sc) / 2, oy = (h - vh * sc) / 2;
+    const P = (i) => ({ x: ox + lm[i].x * vw * sc, y: oy + lm[i].y * vh * sc });
+    const eyeL = P(33), eyeR = P(263), lipTop = P(13), lipBot = P(14), mouthL = P(61), mouthR = P(291), brow = P(10);
+    const angle = Math.atan2(eyeR.y - eyeL.y, eyeR.x - eyeL.x) * 180 / Math.PI;
+    const eyeDist = Math.hypot(eyeR.x - eyeL.x, eyeR.y - eyeL.y);
+    const mouthW = Math.hypot(mouthR.x - mouthL.x, mouthR.y - mouthL.y);
+    let x, y, size;
+    if (kind === "lips") { x = (lipTop.x + lipBot.x) / 2; y = (lipTop.y + lipBot.y) / 2; size = mouthW * 1.3; }
+    else if (kind === "eyes") { x = (eyeL.x + eyeR.x) / 2; y = (eyeL.y + eyeR.y) / 2; size = eyeDist * 1.6; }
+    else if (kind === "crown") { x = brow.x; y = brow.y - eyeDist * 0.9; size = eyeDist * 1.8; }
+    else { x = brow.x; y = brow.y - eyeDist * 1.2; size = eyeDist * 2.4; }
+    el.style.left = x + "px";
+    el.style.top = y + "px";
+    el.style.fontSize = size + "px";
+    el.style.transform = `translate(-50%,-50%) rotate(${angle}deg)`;
+  }
+
   // One LiveKit connection. Hosts and accepted co-hosts publish camera and microphone.
   async function connectRoom(info, role) {
     const room = new LK.Room({
@@ -1327,7 +1392,6 @@
             <span id="lv-time" class="shrink-0 rounded bg-black/50 px-2 py-0.5 text-xs"></span>
           </div>
           <div class="flex shrink-0 items-center gap-2">
-            <button id="lv-more" class="rounded-full bg-black/60 px-3 py-1 text-sm font-bold" aria-label="More options">⋮</button>
             <button id="lv-close" class="rounded-full bg-red-600 px-3 py-1 text-sm font-bold">${role === "host" ? "⏹ End ⌄" : "Leave"}</button>
           </div>
         </div>
@@ -1361,7 +1425,7 @@
         ${role === "viewer" ? `<button id="lv-join" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-sm" aria-label="Ask to join">👤+</button>` : ""}
         <button id="lv-qa" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Question">❓</button>
         <button id="lv-gift" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send gift">🎁</button>
-        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full bg-white/15 px-4 py-2 text-sm text-white placeholder-white/60 outline-none" placeholder="Say something" />
+        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full bg-white px-4 py-2 text-sm placeholder-zinc-500 outline-none" style="color:#111111;caret-color:#111111;background:#ffffff" placeholder="Say something" />
         <button id="lv-send" class="shrink-0 rounded-full bg-zing-pink px-3 py-2 text-sm font-bold" aria-label="Send comment">➤</button>
       </div>
     `;
@@ -1412,21 +1476,32 @@
     overlay.querySelector("#lv-extend-btn")?.addEventListener("click", extendLive);
     const LIVE_FX = { None: "", Beauty: "brightness(1.08) contrast(0.95) saturate(1.1) blur(0.4px)", Glow: "brightness(1.15) saturate(1.25)", Warm: "sepia(0.25) saturate(1.2)", Cool: "hue-rotate(20deg) saturate(1.1)", Mono: "grayscale(1)", Vivid: "saturate(1.6) contrast(1.05)", Dreamy: "blur(0.6px) brightness(1.1)", Funny: "hue-rotate(160deg) saturate(2)", Retro: "sepia(0.6) contrast(1.1)" };
     // Face and head overlays: drawn only on your own screen, like the filters.
-    const LIVE_OVERLAYS = { "👀 Eyes": { emoji: "👀", top: "34%" }, "💋 Lips": { emoji: "💋", top: "58%" }, "🐱 Cat ears": { emoji: "🐱", top: "6%" }, "🌟 Stars": { emoji: "🌟", top: "8%" } };
+    const LIVE_OVERLAYS = { "👑 Crown": { emoji: "👑", kind: "crown" }, "💋 Lips": { emoji: "💋", kind: "lips" }, "👀 Eyes": { emoji: "👀", kind: "eyes" }, "🐱 Cat ears": { emoji: "🐱", kind: "ears" } };
     const ovRow = overlay.querySelector("#lv-overlays");
     ovRow.innerHTML = Object.keys(LIVE_OVERLAYS).map((n) => `<button data-ov="${n}" class="rounded-full bg-zinc-100 px-3 py-1 text-xs text-zinc-800">${n}</button>`).join("");
-    ovRow.querySelectorAll("[data-ov]").forEach((b) => b.addEventListener("click", () => {
+    ovRow.querySelectorAll("[data-ov]").forEach((b) => b.addEventListener("click", async () => {
       const tile = liveState.tiles.get(S.user.id);
       if (!tile) return toast("Turn on your camera first");
+      stopFaceTracking();
       tile.querySelectorAll(".self-overlay").forEach((el) => el.remove());
-      const cfg = LIVE_OVERLAYS[b.dataset.ov];
       if (liveState.overlay === b.dataset.ov) { liveState.overlay = null; return; }
+      const cfg = LIVE_OVERLAYS[b.dataset.ov];
       liveState.overlay = b.dataset.ov;
       const el = document.createElement("div");
-      el.className = "self-overlay pointer-events-none absolute left-1/2 -translate-x-1/2 text-5xl";
-      el.style.top = cfg.top;
+      el.className = "self-overlay pointer-events-none absolute leading-none";
       el.textContent = cfg.emoji;
+      el.style.left = "50%";
+      el.style.top = "30%";
+      el.style.fontSize = "3rem";
+      el.style.transform = "translate(-50%,-50%)";
       tile.appendChild(el);
+      toast("Starting face tracking…");
+      try {
+        await loadFaceTracker();
+        if (liveState && liveState.overlay === b.dataset.ov) startFaceTracking(cfg.kind);
+      } catch {
+        toast("Face tracking could not start on this phone. The overlay stays in the middle.");
+      }
     }));
     const fxRow = overlay.querySelector("#lv-filters");
     fxRow.innerHTML = Object.keys(LIVE_FX).map((n) => `<button data-fx="${n}" class="rounded-full bg-zinc-100 px-3 py-1 text-xs text-zinc-800">${n}</button>`).join("");
