@@ -1093,20 +1093,38 @@
     });
   }
 
-  // Plays one saved live video full screen, with controls.
+  // Plays one saved live video full screen. It starts by itself; the owner can remove it.
   function openVideoPlayer(v) {
     document.getElementById("vplayer")?.remove();
+    const mine = v.ownerId === S.user.id;
     const ov = document.createElement("section");
     ov.id = "vplayer";
     ov.className = "absolute inset-0 z-[75] flex flex-col bg-black text-white";
     ov.innerHTML = `
       <div class="flex items-center justify-between gap-2 p-3">
-        <b class="truncate">${esc(v.title || "Live Stream Video")}</b>
-        <button id="vp-close" class="btn-ghost shrink-0 px-3 py-1">Close</button>
+        <div class="min-w-0"><b class="block truncate">${esc(v.title || "Live Stream Video")}</b>
+          <span class="text-xs text-zinc-400">👁 ${fmt(v.viewCount)} views</span></div>
+        <div class="flex shrink-0 gap-2">
+          ${mine ? `<button id="vp-del" class="btn-danger px-3 py-1 text-sm">Remove</button>` : ""}
+          <button id="vp-close" class="btn-ghost px-3 py-1 text-sm">Close</button>
+        </div>
       </div>
-      <video src="${esc(v.videoUrl)}" controls playsinline class="min-h-0 w-full flex-1 bg-black object-contain"></video>`;
+      <video id="vp-video" src="${esc(v.videoUrl)}" controls autoplay playsinline class="min-h-0 w-full flex-1 bg-black object-contain"></video>`;
     $("#app").appendChild(ov);
-    ov.querySelector("#vp-close").addEventListener("click", () => ov.remove());
+    const vid = ov.querySelector("#vp-video");
+    vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
+    sb.rpc("increment_view", { vid: v.id }).then(() => {}, () => {});
+    ov.querySelector("#vp-close").addEventListener("click", () => { vid.pause(); ov.remove(); });
+    ov.querySelector("#vp-del")?.addEventListener("click", async () => {
+      if (!confirm("Remove this live video? This cannot be undone.")) return;
+      const { error } = await sb.from("videos").delete().eq("id", v.id).eq("owner_id", S.user.id);
+      if (error) return toast("Could not remove: " + error.message);
+      vid.pause();
+      ov.remove();
+      toast("Live video removed");
+      S.profileTab = "live";
+      go("profile", { ownerId: S.user.id });
+    });
   }
 
   // Records the host's own camera and microphone during a live (for the Live tab).
@@ -1237,7 +1255,15 @@
 
   // One LiveKit connection. Hosts and accepted co-hosts publish camera and microphone.
   async function connectRoom(info, role) {
-    const room = new LK.Room({ adaptiveStream: true, dynacast: true });
+    const room = new LK.Room({
+      adaptiveStream: true,
+      dynacast: true,
+      videoCaptureDefaults: { resolution: LK.VideoPresets.h720.resolution },
+      publishDefaults: {
+        videoSimulcastLayers: [LK.VideoPresets.h360, LK.VideoPresets.h180],
+        videoEncoding: { maxBitrate: 1500000, maxFramerate: 30 },
+      },
+    });
     liveRoom = room;
     room
       .on(LK.RoomEvent.TrackSubscribed, (track, pub, participant) => {
@@ -1309,7 +1335,8 @@
         ${["❤️", "😢", "🔥", "👏", "😂", "😍"].map((e) => `<button data-react="${e}" class="rounded-full bg-white/15 px-3 py-1 text-xl">${e}</button>`).join("")}
       </div>
       <div class="flex items-center gap-2 p-3">
-        <input id="lv-msg" maxlength="200" class="flex-1 rounded-full bg-white/15 px-4 py-2 text-sm text-white outline-none" placeholder="Say something" />
+        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="flex-1 rounded-full bg-white/15 px-4 py-2 text-sm text-white outline-none" placeholder="Say something" />
+        <button id="lv-send" class="rounded-full bg-zing-pink px-3 py-2 text-sm font-bold" aria-label="Send comment">➤</button>
         <button id="lv-heart" class="rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send heart">❤️</button>
         <button id="lv-gift" class="rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send gift">🎁</button>
         ${role === "viewer" ? "" : `<button id="lv-mute" class="rounded-full bg-white/15 px-3 py-2 text-sm">Mute</button>
@@ -1333,14 +1360,18 @@
       sendData({ t: "request", from: S.user.id, name: S.handle });
       toast("Request sent to the host");
     });
-    overlay.querySelector("#lv-msg").addEventListener("keydown", (e) => {
-      if (e.key !== "Enter") return;
-      const text = e.currentTarget.value.trim();
+    const sendChat = () => {
+      const input = overlay.querySelector("#lv-msg");
+      const text = input.value.trim();
       if (!text) return;
-      e.currentTarget.value = "";
+      input.value = "";
       const name = S.handle;
       sendData({ t: "chat", name, text });
       chatLine(name, text);
+    };
+    overlay.querySelector("#lv-send").addEventListener("click", sendChat);
+    overlay.querySelector("#lv-msg").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendChat();
     });
     overlay.querySelector("#lv-mute")?.addEventListener("click", async (e) => {
       const on = liveRoom.localParticipant.isMicrophoneEnabled;
@@ -2831,6 +2862,7 @@
         ? replays.map((v) => `<button data-replay="${esc(v.id)}" class="relative aspect-[9/16] overflow-hidden rounded bg-zinc-800">
             ${v.thumbUrl ? `<img src="${esc(v.thumbUrl)}" loading="lazy" alt="" class="h-full w-full object-cover" />` : ""}
             <span class="absolute left-1 top-1 rounded bg-zing-pink px-1.5 py-0.5 text-[10px] font-bold">Live Stream Video</span>
+            <span class="absolute bottom-1 left-1 rounded bg-black/50 px-1.5 py-0.5 text-[11px] font-bold">👁 ${fmt(v.viewCount)}</span>
           </button>`).join("")
         : `<p class="col-span-3 px-4 py-8 text-center text-sm text-zinc-500">No live videos yet. When you end a live, it is saved here.</p>`;
       S.liveReplays = replays;
