@@ -1420,8 +1420,6 @@
             <span class="min-w-0 truncate text-sm font-bold">${esc(role === "host" ? S.handle : (liveState.title || "Live"))} ⌄</span>
             <span class="shrink-0 rounded bg-zing-pink px-2 py-0.5 text-xs font-bold">LIVE</span>
             <span id="lv-views" class="shrink-0 rounded bg-black/50 px-2 py-0.5 text-xs">0 watching</span>
-            <span id="lv-time" class="shrink-0 rounded bg-black/50 px-2 py-0.5 text-xs"></span>
-            <span id="lv-clock" class="shrink-0 rounded bg-white/20 px-2 py-0.5 text-xs"></span>
           </div>
           <div class="flex shrink-0 items-center gap-2">
             <button id="lv-close" class="rounded-full bg-red-600 px-3 py-1 text-sm font-bold" aria-label="${role === "host" ? "End live" : "Leave live"}">${role === "host" ? "⏹" : "Leave"}</button>
@@ -1899,19 +1897,15 @@
   }
 
   function tickTimer() {
-    if (!liveState || !$("#lv-time")) return;
-    const clock = $("#lv-clock");
-    if (clock) clock.textContent = istClock();
+    if (!liveState) return;
     const left = liveState.expiresAt - Date.now();
     if (left <= 0) {
       if (liveState.role === "host") {
-        $("#lv-time").textContent = "Time is up";
         $("#lv-extend").classList.remove("hidden");
         return;
       }
       return closeLive("This live has ended.");
     }
-    $("#lv-time").textContent = formatElapsed(Math.max(0, Date.now() - (liveState.startedAt || Date.now())));
     if (liveState.role === "host" && left < 5 * 60000) $("#lv-extend").classList.remove("hidden");
   }
 
@@ -1941,15 +1935,28 @@
     document.head.appendChild(st);
   }
   const PEACOCK = ["#0F9D9A", "#1E6FD9", "#059669", "#06B6D4", "#0E7490", "#14B8A6"];
+  // A more natural butterfly: soft gradient wings with veins, eye spots, a slim body and thin antennae.
+  // It is a drawn vector picture, so it stays sharp and light for the phone.
   function butterflySvg(c) {
-    return `<svg viewBox="0 0 48 36" width="30" height="23" aria-hidden="true">
-      <path d="M24 18 C10 0 0 6 4 16 C6 22 14 24 24 18Z" fill="${c}"/>
-      <path d="M24 18 C38 0 48 6 44 16 C42 22 34 24 24 18Z" fill="${c}"/>
-      <path d="M24 18 C12 26 6 34 14 34 C20 34 24 26 24 18Z" fill="#0B4F6C"/>
-      <path d="M24 18 C36 26 42 34 34 34 C28 34 24 26 24 18Z" fill="#0B4F6C"/>
-      <circle cx="11" cy="13" r="3.4" fill="#E0FFF9"/><circle cx="11" cy="13" r="1.7" fill="#0B3D91"/>
-      <circle cx="37" cy="13" r="3.4" fill="#E0FFF9"/><circle cx="37" cy="13" r="1.7" fill="#0B3D91"/>
-      <rect x="23" y="10" width="2" height="16" rx="1" fill="#0B3D91"/>
+    const id = "bf" + Math.random().toString(36).slice(2, 8);
+    return `<svg viewBox="0 0 64 44" width="24" height="17" aria-hidden="true">
+      <defs>
+        <linearGradient id="${id}w" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="${c}"/><stop offset="0.55" stop-color="#0B6E8C"/><stop offset="1" stop-color="#0E4D64"/>
+        </linearGradient>
+        <radialGradient id="${id}e" cx="0.5" cy="0.5" r="0.5">
+          <stop offset="0" stop-color="#E6FFFA"/><stop offset="0.45" stop-color="#1E6FD9"/><stop offset="1" stop-color="#0B2E5C"/>
+        </radialGradient>
+      </defs>
+      <path d="M32 22 C22 4 6 2 4 12 C2 20 14 24 32 22Z" fill="url(#${id}w)"/>
+      <path d="M32 22 C42 4 58 2 60 12 C62 20 50 24 32 22Z" fill="url(#${id}w)"/>
+      <path d="M32 23 C20 26 10 32 14 38 C18 42 26 36 32 26Z" fill="#0B4F6C" opacity="0.9"/>
+      <path d="M32 23 C44 26 54 32 50 38 C46 42 38 36 32 26Z" fill="#0B4F6C" opacity="0.9"/>
+      <path d="M32 22 L10 9 M32 22 L54 9 M32 23 L18 34 M32 23 L46 34" stroke="#0A3D52" stroke-width="0.6" opacity="0.55"/>
+      <circle cx="13" cy="15" r="4" fill="url(#${id}e)"/><circle cx="51" cy="15" r="4" fill="url(#${id}e)"/>
+      <circle cx="19" cy="33" r="2.6" fill="url(#${id}e)"/><circle cx="45" cy="33" r="2.6" fill="url(#${id}e)"/>
+      <path d="M32 14 C30 8 27 6 25 5 M32 14 C34 8 37 6 39 5" stroke="#1B2A33" stroke-width="0.8" fill="none"/>
+      <ellipse cx="32" cy="22" rx="1.6" ry="10" fill="#1B2A33"/>
     </svg>`;
   }
   function buildButterflies(box) {
@@ -1990,9 +1997,9 @@
     live.replay = null;
     if (rp) {
       stopLiveRecording(rp, keep);
-      await Promise.race([rp.finished, new Promise((resolve) => setTimeout(resolve, 180000))]);
+      await Promise.race([rp.finished, new Promise((resolve) => setTimeout(resolve, 9000))]);
     }
-    closeLive(keep ? "Live ended. Video saved to your Live tab." : "Live ended. Video deleted.");
+    closeLive(keep ? "Live ended. Your video is saved in the background and will appear in your Live tab." : "Live ended. Video deleted.");
   }
 
   async function leaveLive() {
