@@ -1407,7 +1407,7 @@
       return toast(err.message);
     }
     closeLive(null, true);
-    liveState = { id: sessionId, role, hostId: info.hostId, title: info.title, expiresAt: Number(info.expiresAt), timer: null, facing: "user", tiles: new Map(), open: true, retries: 0, replay: null, coins: {} };
+    liveState = { id: sessionId, role, hostId: info.hostId, title: info.title, startedAt: Date.now(), expiresAt: Number(info.expiresAt), timer: null, facing: "user", tiles: new Map(), open: true, retries: 0, replay: null, coins: {} };
     const overlay = document.createElement("section");
     overlay.id = "live";
     overlay.className = "absolute inset-0 z-[70] flex flex-col bg-black text-white";
@@ -1421,6 +1421,7 @@
             <span class="shrink-0 rounded bg-zing-pink px-2 py-0.5 text-xs font-bold">LIVE</span>
             <span id="lv-views" class="shrink-0 rounded bg-black/50 px-2 py-0.5 text-xs">0 watching</span>
             <span id="lv-time" class="shrink-0 rounded bg-black/50 px-2 py-0.5 text-xs"></span>
+            <span id="lv-clock" class="shrink-0 rounded bg-white/20 px-2 py-0.5 text-xs"></span>
           </div>
           <div class="flex shrink-0 items-center gap-2">
             <button id="lv-close" class="rounded-full bg-red-600 px-3 py-1 text-sm font-bold">${role === "host" ? "⏹ End ⌄" : "Leave"}</button>
@@ -1450,16 +1451,18 @@
         <div id="lv-chat" class="absolute bottom-20 left-3 z-10 flex max-h-[36%] w-[70%] flex-col gap-1 overflow-y-auto overscroll-contain text-sm" style="scrollbar-width:none"></div>
         <button id="lv-jump" class="hidden absolute bottom-20 right-3 z-20 rounded-full bg-zing-pink px-3 py-1 text-xs font-bold text-white shadow">↓ Jump to latest</button>
       </div>
+      <div id="lv-bottom" class="rounded-t-2xl pt-1" style='background:${FLORAL_BG}'>
       <div class="flex justify-between px-3 pb-1">
-        ${["❤️", "😢", "🔥", "👏", "😂", "😍"].map((e) => `<button data-react="${e}" class="rounded-full bg-white/15 px-3 py-1 text-xl">${e}</button>`).join("")}
+        ${["❤️", "😢", "🔥", "👏", "😂", "😍"].map((e) => `<button data-react="${e}" class="rounded-full bg-white/80 px-3 py-1 text-xl shadow">${e}</button>`).join("")}
       </div>
       <div class="flex items-center gap-2 px-3 pb-3 pt-1">
         ${role === "host" ? `<button id="lv-add" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-sm" aria-label="Add co-host">👤+</button>` : ""}
         ${role === "viewer" ? `<button id="lv-join" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-sm" aria-label="Ask to join">👤+</button>` : ""}
         <button id="lv-qa" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Question">❓</button>
         <button id="lv-gift" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send gift">🎁</button>
-        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full px-4 py-2 text-sm placeholder-white/70 outline-none" style="color:#FFFFFF;caret-color:#FFFFFF;background:rgba(0,0,0,0.72)" placeholder="Say something" />
+        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full px-4 py-2 text-sm placeholder-white/70 outline-none ring-1 ring-white/40 shadow-inner" style="color:#FFFFFF;caret-color:#FFFFFF;background:rgba(60,30,80,0.8)" placeholder="Say something" />
         <button id="lv-send" class="shrink-0 rounded-full bg-zing-pink px-3 py-2 text-sm font-bold" aria-label="Send comment">➤</button>
+      </div>
       </div>
     `;
     $("#app").appendChild(overlay);
@@ -1588,6 +1591,9 @@
       return;
     }
     liveState.timer = setInterval(tickTimer, 1000);
+    sb.from("live_sessions").select("started_at").eq("id", sessionId).maybeSingle().then(({ data }) => {
+      if (data && liveState && liveState.id === sessionId) liveState.startedAt = Number(data.started_at);
+    });
     tickTimer();
     beginReplay();
     if (role === "host") toast("You are live");
@@ -1639,7 +1645,10 @@
   // thousands of messages do not slow the phone. If you scroll up to read, the list stays put and a
   // "Jump to latest" button shows how many new messages arrived.
   const CHAT_MAX = 200;
-  const CHAT_COLOURS = ["#FF5C8A", "#25F4EE", "#FFD60A", "#A78BFA", "#34D399", "#F97316"];
+  const CHAT_COLOURS = ["#FB923C", "#4ADE80", "#38BDF8", "#F472B6", "#FACC15", "#A78BFA"];
+  // Floral background for the bottom bar (soft pink and lilac with small flowers, no black).
+  const FLORAL_SVG = "<svg xmlns='http://www.w3.org/2000/svg' width='140' height='90'><text x='6' y='40' font-size='26' opacity='0.45'>🌸</text><text x='74' y='78' font-size='22' opacity='0.45'>🌼</text><text x='96' y='30' font-size='15' opacity='0.4'>🌷</text></svg>";
+  const FLORAL_BG = `linear-gradient(135deg,#fff7fb,#fbeaf5 55%,#f3ebff), url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(FLORAL_SVG)}")`;
   let chatQueue = [];
   let chatFlushing = false;
   let chatUnseen = 0;
@@ -1673,7 +1682,9 @@
       const p = document.createElement("p");
       p.className = "max-w-full break-words leading-snug";
       p.style.textShadow = "0 1px 3px rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.85)";
-      p.innerHTML = `<b class="font-bold" style="color:${colourful ? chatColour(m.name) : "#ffffff"}">${esc(m.name)}</b> <span class="text-white">${esc(m.text)}</span>`;
+      p.style.color = "#FFFFFF";
+      const tint = colourful ? chatColour(m.name) : "#FFFFFF";
+      p.innerHTML = `<b class="font-bold" style="color:${tint}">${esc(m.name)}</b> <span style="color:${tint}">${esc(m.text)}</span>`;
       frag.appendChild(p);
     }
     box.appendChild(frag);
@@ -1887,6 +1898,8 @@
 
   function tickTimer() {
     if (!liveState || !$("#lv-time")) return;
+    const clock = $("#lv-clock");
+    if (clock) clock.textContent = istClock();
     const left = liveState.expiresAt - Date.now();
     if (left <= 0) {
       if (liveState.role === "host") {
@@ -1896,10 +1909,24 @@
       }
       return closeLive("This live has ended.");
     }
-    const m = Math.floor(left / 60000);
-    const sec = Math.floor((left % 60000) / 1000);
-    $("#lv-time").textContent = `${m}:${String(sec).padStart(2, "0")}`;
+    $("#lv-time").textContent = formatElapsed(Math.max(0, Date.now() - (liveState.startedAt || Date.now())));
     if (liveState.role === "host" && left < 5 * 60000) $("#lv-extend").classList.remove("hidden");
+  }
+
+  // Counts forward from the start of the live: 0:00, 0:01 ... 1:02:03.
+  function formatElapsed(ms) {
+    const total = Math.floor(ms / 1000);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const sec = total % 60;
+    const mm = String(m).padStart(2, "0");
+    const ss = String(sec).padStart(2, "0");
+    return h > 0 ? `${h}:${mm}:${ss}` : `${m}:${ss}`;
+  }
+
+  // Current time in India: Indian Standard Time (IST, Asia/Kolkata, UTC+5:30).
+  function istClock(date = new Date()) {
+    return date.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true }) + " IST";
   }
 
   // Ends the host's live. keep=true saves the recording to the Live tab; keep=false deletes it.
@@ -2053,7 +2080,7 @@
       clearTimeout(timer);
       const it = items[i];
       $("#sv-bars").innerHTML = items.map((_, k) => `<div class="h-1 flex-1 rounded ${k <= i ? "bg-white" : "bg-white/30"}"></div>`).join("");
-      $("#sv-when").textContent = new Date(it.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      $("#sv-when").textContent = istClock(new Date(it.createdAt));
       const media = $("#sv-media");
       media.innerHTML = it.mediaType === "image"
         ? `<img src="${esc(it.imageUrl)}" alt="" class="h-full w-full object-contain" />`
