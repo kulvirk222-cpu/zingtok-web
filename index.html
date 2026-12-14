@@ -1324,31 +1324,36 @@
             <span id="lv-views" class="rounded bg-black/50 px-2 py-0.5">0 watching</span>
             <span id="lv-time" class="rounded bg-black/50 px-2 py-0.5"></span>
           </div>
-          <button id="lv-close" class="rounded-full bg-black/60 px-3 py-1 text-sm font-bold">${role === "host" ? "End live" : "Leave"}</button>
+          <div class="flex items-center gap-2">
+            <button id="lv-more" class="rounded-full bg-black/60 px-3 py-1 text-sm font-bold" aria-label="More options">⌃</button>
+            ${role === "viewer" ? "" : `<button id="lv-flip" class="rounded-full bg-black/60 px-3 py-1 text-sm font-bold" aria-label="Switch camera">🔄</button>`}
+            <button id="lv-close" class="rounded-full bg-black/60 px-3 py-1 text-sm font-bold">${role === "host" ? "End live" : "Leave"}</button>
+          </div>
         </div>
         <div id="lv-extend" class="hidden absolute left-3 right-3 top-14 z-20 flex items-center justify-between rounded-xl bg-white p-3 text-zinc-900">
           <span class="text-sm">Your live time is ending. Add 30 minutes for 10 points?</span>
           <button id="lv-extend-btn" class="btn-primary px-3 py-1 text-sm">Add time</button>
         </div>
         <div id="lv-invite" class="hidden absolute left-3 right-3 top-14 z-20 rounded-xl bg-white p-3 text-zinc-900"></div>
+        <div id="lv-menu" class="hidden absolute right-3 top-14 z-20 w-60 space-y-2 rounded-xl bg-white p-3 text-sm text-zinc-900 shadow-lg">
+          <p class="text-xs font-bold text-zinc-500">Filters</p>
+          <div id="lv-filters" class="flex flex-wrap gap-2"></div>
+          ${role === "viewer" ? "" : `<button id="lv-mute" class="btn-ghost w-full py-2 text-sm">Mute</button>`}
+          ${role === "host" ? `<button id="lv-add" class="btn-primary w-full py-2 text-sm">+ Add co-host</button>` : ""}
+          ${role === "viewer" ? `<button id="lv-join" class="btn-primary w-full py-2 text-sm">+ Join live</button>` : ""}
+        </div>
         <div id="lv-hearts" class="pointer-events-none absolute inset-0 z-10 overflow-hidden"></div>
         <div id="lv-chat" class="absolute bottom-2 left-3 z-10 flex max-h-[32%] w-[70%] flex-col justify-end gap-1 overflow-hidden text-sm"></div>
       </div>
       <div class="flex justify-between px-3 pb-1">
         ${["❤️", "😢", "🔥", "👏", "😂", "😍"].map((e) => `<button data-react="${e}" class="rounded-full bg-white/15 px-3 py-1 text-xl">${e}</button>`).join("")}
       </div>
-      <div class="flex items-center gap-1 px-2 pb-2 pt-1">
-        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full bg-white/15 px-3 py-1.5 text-xs text-white outline-none" placeholder="Say something" />
-        <button id="lv-send" class="shrink-0 rounded-full bg-zing-pink px-2 py-1 text-xs font-bold" aria-label="Send comment">➤</button>
-        <button id="lv-heart" class="shrink-0 rounded-full bg-white/15 px-2 py-1 text-base" aria-label="Send heart">❤️</button>
-        <button id="lv-gift" class="shrink-0 rounded-full bg-white/15 px-2 py-1 text-base" aria-label="Send gift">🎁</button>
-        ${role === "viewer" ? "" : `<button id="lv-mute" class="shrink-0 rounded-full bg-white/15 px-2 py-1 text-xs">Mute</button>
-        <button id="lv-flip" class="shrink-0 rounded-full bg-white/15 px-2 py-1 text-xs" aria-label="Switch camera">🔄 Camera</button>
-        <button id="lv-fx" class="shrink-0 rounded-full bg-white/15 px-2 py-1 text-xs" aria-label="Filters">✨ Filters</button>`}
-        ${role === "host" ? `<button id="lv-add" class="shrink-0 rounded-full bg-zing-pink px-2 py-1 text-xs font-bold">+ Add</button>` : ""}
-        ${role === "viewer" ? `<button id="lv-join" class="shrink-0 rounded-full bg-zing-pink px-2 py-1 text-xs font-bold" aria-label="Ask to join">+ Join</button>` : ""}
+      <div class="flex items-center gap-2 px-3 pb-3 pt-1">
+        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full bg-white/15 px-4 py-2 text-sm text-white placeholder-white/60 outline-none" placeholder="Say something" />
+        <button id="lv-send" class="shrink-0 rounded-full bg-zing-pink px-3 py-2 text-sm font-bold" aria-label="Send comment">➤</button>
+        <button id="lv-heart" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send heart">❤️</button>
+        <button id="lv-gift" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send gift">🎁</button>
       </div>
-      <div id="lv-filters" class="hidden gap-2 overflow-x-auto px-2 pb-2"></div>
     `;
     $("#app").appendChild(overlay);
 
@@ -1399,8 +1404,8 @@
     overlay.querySelector("#lv-extend-btn")?.addEventListener("click", extendLive);
     const LIVE_FX = { None: "", Warm: "sepia(0.25) saturate(1.2)", Cool: "hue-rotate(20deg) saturate(1.1)", Mono: "grayscale(1)", Vivid: "saturate(1.6) contrast(1.05)", Dreamy: "blur(0.6px) brightness(1.1)", Funny: "hue-rotate(160deg) saturate(2)", Retro: "sepia(0.6) contrast(1.1)" };
     const fxRow = overlay.querySelector("#lv-filters");
-    fxRow.innerHTML = Object.keys(LIVE_FX).map((n) => `<button data-fx="${n}" class="shrink-0 rounded-full bg-white/15 px-3 py-1 text-xs">${n}</button>`).join("");
-    overlay.querySelector("#lv-fx")?.addEventListener("click", () => fxRow.classList.toggle("hidden"));
+    fxRow.innerHTML = Object.keys(LIVE_FX).map((n) => `<button data-fx="${n}" class="rounded-full bg-zinc-100 px-3 py-1 text-xs text-zinc-800">${n}</button>`).join("");
+    overlay.querySelector("#lv-more")?.addEventListener("click", () => overlay.querySelector("#lv-menu").classList.toggle("hidden"));
     fxRow.querySelectorAll("[data-fx]").forEach((b) => b.addEventListener("click", () => {
       liveState.filter = b.dataset.fx;
       const v = liveState.tiles.get(S.user.id)?.querySelector("video");
