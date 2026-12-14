@@ -1113,6 +1113,9 @@
     $("#app").appendChild(ov);
     const vid = ov.querySelector("#vp-video");
     vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
+    vid.addEventListener("error", () => {
+      ov.insertAdjacentHTML("beforeend", `<p class="p-4 text-sm text-zinc-300">This video could not be played on this device. Try another browser.</p>`);
+    });
     sb.rpc("increment_view", { vid: v.id }).then(() => {}, () => {});
     ov.querySelector("#vp-close").addEventListener("click", () => { vid.pause(); ov.remove(); });
     ov.querySelector("#vp-del")?.addEventListener("click", async () => {
@@ -1134,8 +1137,8 @@
       const micPub = room.localParticipant.getTrackPublication(LK.Track.Source.Microphone);
       const tracks = [camPub && camPub.track && camPub.track.mediaStreamTrack, micPub && micPub.track && micPub.track.mediaStreamTrack].filter(Boolean);
       if (!tracks.length || typeof MediaRecorder === "undefined") return null;
-      const type = ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
-      const rec = new MediaRecorder(new MediaStream(tracks), type ? { mimeType: type, videoBitsPerSecond: 500000 } : { videoBitsPerSecond: 500000 });
+      const type = ["video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp8,opus", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
+      const rec = new MediaRecorder(new MediaStream(tracks), type ? { mimeType: type, videoBitsPerSecond: 800000 } : { videoBitsPerSecond: 800000 });
       const chunks = [];
       rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
       rec.start(10000);
@@ -1334,16 +1337,19 @@
       <div class="flex justify-between px-3 pb-1">
         ${["❤️", "😢", "🔥", "👏", "😂", "😍"].map((e) => `<button data-react="${e}" class="rounded-full bg-white/15 px-3 py-1 text-xl">${e}</button>`).join("")}
       </div>
-      <div class="flex items-center gap-2 p-3">
-        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="flex-1 rounded-full bg-white/15 px-4 py-2 text-sm text-white outline-none" placeholder="Say something" />
-        <button id="lv-send" class="rounded-full bg-zing-pink px-3 py-2 text-sm font-bold" aria-label="Send comment">➤</button>
-        <button id="lv-heart" class="rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send heart">❤️</button>
-        <button id="lv-gift" class="rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send gift">🎁</button>
-        ${role === "viewer" ? "" : `<button id="lv-mute" class="rounded-full bg-white/15 px-3 py-2 text-sm">Mute</button>
-        <button id="lv-flip" class="rounded-full bg-white/15 px-3 py-2 text-sm">Flip</button>`}
-        ${role === "host" ? `<button id="lv-add" class="rounded-full bg-zing-pink px-3 py-2 text-sm font-bold">+ Add</button>` : ""}
-        ${role === "viewer" ? `<button id="lv-join" class="rounded-full bg-zing-pink px-3 py-2 text-sm font-bold" aria-label="Ask to join">+ Join</button>` : ""}
-      </div>`;
+      <div class="flex items-center gap-1 px-2 pb-2 pt-1">
+        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full bg-white/15 px-3 py-1.5 text-xs text-white outline-none" placeholder="Say something" />
+        <button id="lv-send" class="shrink-0 rounded-full bg-zing-pink px-2 py-1 text-xs font-bold" aria-label="Send comment">➤</button>
+        <button id="lv-heart" class="shrink-0 rounded-full bg-white/15 px-2 py-1 text-base" aria-label="Send heart">❤️</button>
+        <button id="lv-gift" class="shrink-0 rounded-full bg-white/15 px-2 py-1 text-base" aria-label="Send gift">🎁</button>
+        ${role === "viewer" ? "" : `<button id="lv-mute" class="shrink-0 rounded-full bg-white/15 px-2 py-1 text-xs">Mute</button>
+        <button id="lv-flip" class="shrink-0 rounded-full bg-white/15 px-2 py-1 text-xs" aria-label="Switch camera">🔄 Camera</button>
+        <button id="lv-fx" class="shrink-0 rounded-full bg-white/15 px-2 py-1 text-xs" aria-label="Filters">✨ Filters</button>`}
+        ${role === "host" ? `<button id="lv-add" class="shrink-0 rounded-full bg-zing-pink px-2 py-1 text-xs font-bold">+ Add</button>` : ""}
+        ${role === "viewer" ? `<button id="lv-join" class="shrink-0 rounded-full bg-zing-pink px-2 py-1 text-xs font-bold" aria-label="Ask to join">+ Join</button>` : ""}
+      </div>
+      <div id="lv-filters" class="hidden gap-2 overflow-x-auto px-2 pb-2"></div>
+    `;
     $("#app").appendChild(overlay);
 
     overlay.querySelector("#lv-close").addEventListener("click", () => leaveLive());
@@ -1382,10 +1388,25 @@
       const pub = liveRoom.localParticipant.getTrackPublication(LK.Track.Source.Camera);
       if (!pub || !pub.track) return toast("Camera is not on");
       liveState.facing = liveState.facing === "user" ? "environment" : "user";
-      await pub.track.restartTrack({ facingMode: liveState.facing });
+      try {
+        await pub.track.restartTrack({ facingMode: liveState.facing });
+      } catch (err) {
+        liveState.facing = liveState.facing === "user" ? "environment" : "user";
+        toast("This phone or browser cannot switch the camera right now");
+      }
     });
     overlay.querySelector("#lv-add")?.addEventListener("click", openAddSheet);
     overlay.querySelector("#lv-extend-btn")?.addEventListener("click", extendLive);
+    const LIVE_FX = { None: "", Warm: "sepia(0.25) saturate(1.2)", Cool: "hue-rotate(20deg) saturate(1.1)", Mono: "grayscale(1)", Vivid: "saturate(1.6) contrast(1.05)", Dreamy: "blur(0.6px) brightness(1.1)", Funny: "hue-rotate(160deg) saturate(2)", Retro: "sepia(0.6) contrast(1.1)" };
+    const fxRow = overlay.querySelector("#lv-filters");
+    fxRow.innerHTML = Object.keys(LIVE_FX).map((n) => `<button data-fx="${n}" class="shrink-0 rounded-full bg-white/15 px-3 py-1 text-xs">${n}</button>`).join("");
+    overlay.querySelector("#lv-fx")?.addEventListener("click", () => fxRow.classList.toggle("hidden"));
+    fxRow.querySelectorAll("[data-fx]").forEach((b) => b.addEventListener("click", () => {
+      liveState.filter = b.dataset.fx;
+      const v = liveState.tiles.get(S.user.id)?.querySelector("video");
+      if (v) v.style.filter = LIVE_FX[b.dataset.fx];
+      toast(`Filter: ${b.dataset.fx}. Only you can see it for now.`);
+    }));
 
     try {
       await connectRoom(info, role);
@@ -1670,13 +1691,30 @@
     if (liveState.role === "host" && left < 5 * 60000) $("#lv-extend").classList.remove("hidden");
   }
 
+  // Ends the host's live. keep=true saves the recording to the Live tab; keep=false deletes it.
+  async function endHostLive(keep) {
+    if (!liveState) return;
+    liveState.keepReplay = keep;
+    closeSheet();
+    await sendData({ t: "end" }).catch(() => {});
+    await sb.rpc("end_live", { p_session: liveState.id });
+    closeLive(keep ? "Live ended. Video saved to your Live tab." : "Live ended. Video deleted.");
+  }
+
   async function leaveLive() {
     if (!liveState) return;
     if (liveState.role === "host") {
-      if (!confirm("End this live for everyone?")) return;
-      await sendData({ t: "end" }).catch(() => {});
-      await sb.rpc("end_live", { p_session: liveState.id });
-      return closeLive("You ended the live.");
+      openSheetOverLive(`
+        <div class="flex flex-col gap-2 p-4 text-zinc-100">
+          <b class="text-lg">End this live for everyone?</b>
+          <p class="text-sm text-zinc-400">Choose what happens to the video of this live.</p>
+          <button id="el-save" class="btn-primary w-full">Save video and end live</button>
+          <button id="el-del" class="btn-danger w-full">Delete video and end live</button>
+          <button data-close class="btn-ghost w-full">Cancel</button>
+        </div>`);
+      $("#el-save").addEventListener("click", () => endHostLive(true));
+      $("#el-del").addEventListener("click", () => endHostLive(false));
+      return;
     }
     if (liveState.role === "guest") await sb.rpc("respond_guest", { p_session: liveState.id, p_accept: false });
     closeLive(null);
@@ -1687,8 +1725,12 @@
     if (liveState) {
       liveState.open = false;
       clearInterval(liveState.timer);
-      if (liveState.role === "host" && liveState.replay && S.user) {
-        saveReplay(liveState.replay, liveState.id, liveState.title, S.user.id);
+      if (liveState.role === "host" && liveState.replay) {
+        if (liveState.keepReplay === false) {
+          if (liveState.replay.rec.state !== "inactive") liveState.replay.rec.stop();
+        } else if (S.user) {
+          saveReplay(liveState.replay, liveState.id, liveState.title, S.user.id);
+        }
       }
     }
     const room = liveRoom;
