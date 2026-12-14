@@ -1147,7 +1147,8 @@
       rp.finished = new Promise((res) => { rp.resolveFinished = res; });
       recordReplayPart(rp);
       return rp;
-    } catch {
+    } catch (err) {
+      toast("Recording could not start on this phone: " + (err && err.message ? err.message : "unknown error"));
       return null;
     }
   }
@@ -1155,7 +1156,12 @@
     const type = replayMime();
     const opts = { videoBitsPerSecond: 450000, audioBitsPerSecond: 96000 };
     if (type) opts.mimeType = type;
-    const rec = new MediaRecorder(new MediaStream(rp.tracks), opts);
+    let rec;
+    try {
+      rec = new MediaRecorder(new MediaStream(rp.tracks), opts);
+    } catch {
+      rec = new MediaRecorder(new MediaStream(rp.tracks));
+    }
     const chunks = [];
     rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
     rec.onstop = () => {
@@ -1425,7 +1431,8 @@
             <button id="lv-close" class="rounded-full bg-red-600 px-3 py-1 text-sm font-bold" aria-label="${role === "host" ? "End live" : "Leave live"}">${role === "host" ? "⏹" : "Leave"}</button>
           </div>
         </div>
-        <div id="lv-extend" class="hidden absolute left-3 right-3 top-14 z-20 flex items-center justify-between rounded-xl bg-white p-3 text-zinc-900">
+        <div id="lv-time" class="absolute left-1/2 top-14 z-10 -translate-x-1/2 rounded-full bg-black/40 px-3 py-0.5 text-xs font-bold tabular-nums text-white"></div>
+        <div id="lv-extend" class="hidden absolute left-3 right-3 top-24 z-20 flex items-center justify-between rounded-xl bg-white p-3 text-zinc-900">
           <span class="text-sm">Your live time is ending. Add 30 minutes for 10 points?</span>
           <button id="lv-extend-btn" class="btn-primary px-3 py-1 text-sm">Add time</button>
         </div>
@@ -1897,7 +1904,7 @@
   }
 
   function tickTimer() {
-    if (!liveState) return;
+    if (!liveState || !$("#lv-time")) return;
     const left = liveState.expiresAt - Date.now();
     if (left <= 0) {
       if (liveState.role === "host") {
@@ -1906,6 +1913,7 @@
       }
       return closeLive("This live has ended.");
     }
+    $("#lv-time").textContent = formatElapsed(Math.max(0, Date.now() - (liveState.startedAt || Date.now())));
     if (liveState.role === "host" && left < 5 * 60000) $("#lv-extend").classList.remove("hidden");
   }
 
@@ -1935,35 +1943,38 @@
     document.head.appendChild(st);
   }
   const PEACOCK = ["#0F9D9A", "#1E6FD9", "#059669", "#06B6D4", "#0E7490", "#14B8A6"];
-  // A more natural butterfly: soft gradient wings with veins, eye spots, a slim body and thin antennae.
-  // It is a drawn vector picture, so it stays sharp and light for the phone.
-  function butterflySvg(c) {
-    const id = "bf" + Math.random().toString(36).slice(2, 8);
-    return `<svg viewBox="0 0 64 44" width="24" height="17" aria-hidden="true">
+  // Butterflies like the reference video: soft blue and white, translucent wings with fine veins.
+  // Big ones drift in the middle; small ones sit at the narrow left and right edges.
+  // They are decoration only: pointer-events are off, and they stay behind every control.
+  const BFLY_BLUES = ["#9CC9F2", "#7BB6EA", "#B8DBF8", "#6FA9E0", "#D7EBFB"];
+  function butterflySvg(size, c, id) {
+    return `<svg viewBox="0 0 64 44" width="${size}" height="${Math.round(size * 0.69)}" aria-hidden="true">
       <defs>
-        <linearGradient id="${id}w" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="${c}"/><stop offset="0.55" stop-color="#0B6E8C"/><stop offset="1" stop-color="#0E4D64"/>
+        <linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.95"/>
+          <stop offset="0.5" stop-color="${c}" stop-opacity="0.85"/>
+          <stop offset="1" stop-color="#4F8FD6" stop-opacity="0.8"/>
         </linearGradient>
-        <radialGradient id="${id}e" cx="0.5" cy="0.5" r="0.5">
-          <stop offset="0" stop-color="#E6FFFA"/><stop offset="0.45" stop-color="#1E6FD9"/><stop offset="1" stop-color="#0B2E5C"/>
-        </radialGradient>
       </defs>
-      <path d="M32 22 C22 4 6 2 4 12 C2 20 14 24 32 22Z" fill="url(#${id}w)"/>
-      <path d="M32 22 C42 4 58 2 60 12 C62 20 50 24 32 22Z" fill="url(#${id}w)"/>
-      <path d="M32 23 C20 26 10 32 14 38 C18 42 26 36 32 26Z" fill="#0B4F6C" opacity="0.9"/>
-      <path d="M32 23 C44 26 54 32 50 38 C46 42 38 36 32 26Z" fill="#0B4F6C" opacity="0.9"/>
-      <path d="M32 22 L10 9 M32 22 L54 9 M32 23 L18 34 M32 23 L46 34" stroke="#0A3D52" stroke-width="0.6" opacity="0.55"/>
-      <circle cx="13" cy="15" r="4" fill="url(#${id}e)"/><circle cx="51" cy="15" r="4" fill="url(#${id}e)"/>
-      <circle cx="19" cy="33" r="2.6" fill="url(#${id}e)"/><circle cx="45" cy="33" r="2.6" fill="url(#${id}e)"/>
-      <path d="M32 14 C30 8 27 6 25 5 M32 14 C34 8 37 6 39 5" stroke="#1B2A33" stroke-width="0.8" fill="none"/>
-      <ellipse cx="32" cy="22" rx="1.6" ry="10" fill="#1B2A33"/>
+      <path d="M32 22 C22 4 6 2 4 12 C2 20 14 24 32 22Z" fill="url(#${id})"/>
+      <path d="M32 22 C42 4 58 2 60 12 C62 20 50 24 32 22Z" fill="url(#${id})"/>
+      <path d="M32 23 C20 26 10 32 14 38 C18 42 26 36 32 26Z" fill="url(#${id})" opacity="0.9"/>
+      <path d="M32 23 C44 26 54 32 50 38 C46 42 38 36 32 26Z" fill="url(#${id})" opacity="0.9"/>
+      <path d="M32 22 L10 9 M32 22 L54 9 M32 23 L18 34 M32 23 L46 34" stroke="#3E7DC4" stroke-width="0.7" opacity="0.45"/>
+      <ellipse cx="32" cy="22" rx="1.5" ry="10" fill="#2F5F8F"/>
+      <path d="M32 14 C30 8 27 6 25 5 M32 14 C34 8 37 6 39 5" stroke="#2F5F8F" stroke-width="0.7" fill="none"/>
     </svg>`;
   }
   function buildButterflies(box) {
     if (!box) return;
     injectButterflyStyle();
-    box.innerHTML = Array.from({ length: 14 }, (_, i) =>
-      `<div class="zt-bfly" style="left:${(i * 71) % 92}%;top:${(i * 37) % 78}%;--d:${8 + (i % 6) * 2}s;animation-delay:-${i * 1.3}s"><span>${butterflySvg(PEACOCK[i % PEACOCK.length])}</span></div>`).join("");
+    const items = [
+      { x: "20%", y: "28%", s: 34, d: 11 }, { x: "66%", y: "16%", s: 30, d: 13 }, { x: "44%", y: "52%", s: 32, d: 12 },
+      { x: "2%", y: "18%", s: 16, d: 9 }, { x: "7%", y: "58%", s: 14, d: 10 }, { x: "91%", y: "32%", s: 16, d: 9 },
+      { x: "86%", y: "68%", s: 14, d: 11 }, { x: "12%", y: "8%", s: 12, d: 8 },
+    ];
+    box.innerHTML = items.map((it, i) =>
+      `<div class="zt-bfly" style="left:${it.x};top:${it.y};--d:${it.d}s;animation-delay:-${i * 1.4}s"><span>${butterflySvg(it.s, BFLY_BLUES[i % BFLY_BLUES.length], "zb" + i)}</span></div>`).join("");
   }
 
   // A small loading card while the video is saved or deleted. It closes with the live screen.
@@ -1997,7 +2008,7 @@
     live.replay = null;
     if (rp) {
       stopLiveRecording(rp, keep);
-      await Promise.race([rp.finished, new Promise((resolve) => setTimeout(resolve, 9000))]);
+      await Promise.race([rp.finished, new Promise((resolve) => setTimeout(resolve, 5000))]);
     }
     closeLive(keep ? "Live ended. Your video is saved in the background and will appear in your Live tab." : "Live ended. Video deleted.");
   }
