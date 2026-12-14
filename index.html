@@ -1424,7 +1424,7 @@
             <span id="lv-clock" class="shrink-0 rounded bg-white/20 px-2 py-0.5 text-xs"></span>
           </div>
           <div class="flex shrink-0 items-center gap-2">
-            <button id="lv-close" class="rounded-full bg-red-600 px-3 py-1 text-sm font-bold">${role === "host" ? "⏹ End ⌄" : "Leave"}</button>
+            <button id="lv-close" class="rounded-full bg-red-600 px-3 py-1 text-sm font-bold" aria-label="${role === "host" ? "End live" : "Leave live"}">${role === "host" ? "⏹" : "Leave"}</button>
           </div>
         </div>
         <div id="lv-extend" class="hidden absolute left-3 right-3 top-14 z-20 flex items-center justify-between rounded-xl bg-white p-3 text-zinc-900">
@@ -1451,21 +1451,23 @@
         <div id="lv-chat" class="absolute bottom-20 left-3 z-10 flex max-h-[36%] w-[70%] flex-col gap-1 overflow-y-auto overscroll-contain text-sm" style="scrollbar-width:none"></div>
         <button id="lv-jump" class="hidden absolute bottom-20 right-3 z-20 rounded-full bg-zing-pink px-3 py-1 text-xs font-bold text-white shadow">↓ Jump to latest</button>
       </div>
-      <div id="lv-bottom" class="rounded-t-2xl pt-1" style='background:${FLORAL_BG}'>
-      <div class="flex justify-between px-3 pb-1">
+      <div id="lv-bottom" class="relative overflow-hidden pt-1" style="background:transparent">
+      <div class="zt-bflies pointer-events-none absolute inset-0"></div>
+      <div class="relative z-10 flex justify-between px-3 pb-1">
         ${["❤️", "😢", "🔥", "👏", "😂", "😍"].map((e) => `<button data-react="${e}" class="rounded-full bg-white/80 px-3 py-1 text-xl shadow">${e}</button>`).join("")}
       </div>
-      <div class="flex items-center gap-2 px-3 pb-3 pt-1">
+      <div class="relative z-10 flex items-center gap-2 px-3 pb-3 pt-1">
         ${role === "host" ? `<button id="lv-add" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-sm" aria-label="Add co-host">👤+</button>` : ""}
         ${role === "viewer" ? `<button id="lv-join" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-sm" aria-label="Ask to join">👤+</button>` : ""}
         <button id="lv-qa" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Question">❓</button>
         <button id="lv-gift" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send gift">🎁</button>
-        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full px-4 py-2 text-sm placeholder-white/70 outline-none ring-1 ring-white/40 shadow-inner" style="color:#FFFFFF;caret-color:#FFFFFF;background:rgba(60,30,80,0.8)" placeholder="Say something" />
+        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full px-4 py-2 text-sm placeholder-white/70 outline-none ring-1 ring-white/40 shadow-inner" style="color:#FFFFFF;caret-color:#FFFFFF;background:rgba(0,0,0,0.38);text-shadow:0 1px 2px rgba(0,0,0,0.6)" placeholder="Say something" />
         <button id="lv-send" class="shrink-0 rounded-full bg-zing-pink px-3 py-2 text-sm font-bold" aria-label="Send comment">➤</button>
       </div>
       </div>
     `;
     $("#app").appendChild(overlay);
+    buildButterflies(overlay.querySelector(".zt-bflies"));
 
     overlay.querySelector("#lv-close").addEventListener("click", () => leaveLive());
 
@@ -1929,13 +1931,38 @@
     return date.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true }) + " IST";
   }
 
+  // Soft butterflies that float behind the bottom bar. Only decoration: they do not catch taps.
+  function injectButterflyStyle() {
+    if (document.getElementById("zt-bfly-style")) return;
+    const st = document.createElement("style");
+    st.id = "zt-bfly-style";
+    st.textContent = "@keyframes zt-fly{0%{transform:translate(0,0) rotate(-8deg)}25%{transform:translate(28px,-16px) rotate(6deg)}50%{transform:translate(-10px,-30px) rotate(-6deg)}75%{transform:translate(22px,-12px) rotate(8deg)}100%{transform:translate(0,0) rotate(-8deg)}}@keyframes zt-flap{0%,100%{transform:scaleX(1)}50%{transform:scaleX(.55)}}.zt-bfly{position:absolute;opacity:.5;animation:zt-fly var(--d) ease-in-out infinite;pointer-events:none}.zt-bfly span{display:inline-block;animation:zt-flap .6s ease-in-out infinite}";
+    document.head.appendChild(st);
+  }
+  function buildButterflies(box) {
+    if (!box) return;
+    injectButterflyStyle();
+    box.innerHTML = Array.from({ length: 7 }, (_, i) =>
+      `<div class="zt-bfly" style="left:${(i * 137) % 90}%;top:${(i * 53) % 70}%;--d:${9 + (i % 5) * 2}s;animation-delay:-${i * 1.7}s;font-size:${14 + (i % 3) * 4}px"><span>🦋</span></div>`).join("");
+  }
+
   // Ends the host's live. keep=true saves the recording to the Live tab; keep=false deletes it.
+  // The recording is finished and uploaded BEFORE the room is disconnected, so nothing is cut off.
   async function endHostLive(keep) {
-    if (!liveState) return;
-    liveState.keepReplay = keep;
+    if (!liveState || liveState.ending) return;
+    const live = liveState;
+    live.ending = true;
+    live.keepReplay = keep;
     closeSheet();
+    toast(keep ? "Saving your live video. Please keep this screen open." : "Deleting this live video…");
     await sendData({ t: "end" }).catch(() => {});
-    await sb.rpc("end_live", { p_session: liveState.id });
+    await sb.rpc("end_live", { p_session: live.id }).catch(() => {});
+    const rp = live.replay;
+    live.replay = null;
+    if (rp) {
+      stopLiveRecording(rp, keep);
+      await Promise.race([rp.finished, new Promise((resolve) => setTimeout(resolve, 180000))]);
+    }
     closeLive(keep ? "Live ended. Video saved to your Live tab." : "Live ended. Video deleted.");
   }
 
@@ -1946,8 +1973,8 @@
         <div class="flex flex-col gap-2 p-4 text-zinc-100">
           <b class="text-lg">End this live for everyone?</b>
           <p class="text-sm text-zinc-400">Choose what happens to the video of this live.</p>
-          <button id="el-save" class="btn-primary w-full">Save video and end live</button>
-          <button id="el-del" class="btn-danger w-full">Delete video and end live</button>
+          <button id="el-save" class="btn-primary w-full">Save video</button>
+          <button id="el-del" class="btn-danger w-full">Delete video</button>
           <button data-close class="btn-ghost w-full">Cancel</button>
         </div>`);
       $("#el-save").addEventListener("click", () => endHostLive(true));
