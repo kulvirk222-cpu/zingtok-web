@@ -1318,15 +1318,16 @@
     overlay.innerHTML = `
       <div class="relative flex-1 overflow-hidden">
         <div id="lv-grid" class="absolute inset-0 grid grid-cols-1 gap-1 bg-black"></div>
-        <div class="absolute left-3 right-3 top-3 z-10 flex items-center justify-between">
-          <div class="flex items-center gap-2 text-xs">
-            <span class="rounded bg-zing-pink px-2 py-0.5 font-bold">LIVE</span>
-            <span id="lv-views" class="rounded bg-black/50 px-2 py-0.5">0 watching</span>
-            <span id="lv-time" class="rounded bg-black/50 px-2 py-0.5"></span>
+        <div class="absolute left-3 right-3 top-3 z-10 flex items-center justify-between gap-2">
+          <div class="flex min-w-0 items-center gap-2">
+            <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-zing-pink to-zing-cyan text-sm font-bold">${esc((S.handle || "?").replace("@", "").charAt(0).toUpperCase())}</span>
+            <span class="min-w-0 truncate text-sm font-bold">${esc(role === "host" ? S.handle : (liveState.title || "Live"))} ⌄</span>
+            <span class="shrink-0 rounded bg-zing-pink px-2 py-0.5 text-xs font-bold">LIVE</span>
+            <span id="lv-views" class="shrink-0 rounded bg-black/50 px-2 py-0.5 text-xs">0 watching</span>
+            <span id="lv-time" class="shrink-0 rounded bg-black/50 px-2 py-0.5 text-xs"></span>
           </div>
-          <div class="flex items-center gap-2">
-            <button id="lv-more" class="rounded-full bg-black/60 px-3 py-1 text-sm font-bold" aria-label="More options">⌃</button>
-            ${role === "viewer" ? "" : `<button id="lv-flip" class="rounded-full bg-black/60 px-3 py-1 text-sm font-bold" aria-label="Switch camera">🔄</button>`}
+          <div class="flex shrink-0 items-center gap-2">
+            <button id="lv-more" class="rounded-full bg-black/60 px-3 py-1 text-sm font-bold" aria-label="More options">⋮</button>
             <button id="lv-close" class="rounded-full bg-black/60 px-3 py-1 text-sm font-bold">${role === "host" ? "End live" : "Leave"}</button>
           </div>
         </div>
@@ -1335,12 +1336,16 @@
           <button id="lv-extend-btn" class="btn-primary px-3 py-1 text-sm">Add time</button>
         </div>
         <div id="lv-invite" class="hidden absolute left-3 right-3 top-14 z-20 rounded-xl bg-white p-3 text-zinc-900"></div>
-        <div id="lv-menu" class="hidden absolute right-3 top-14 z-20 w-60 space-y-2 rounded-xl bg-white p-3 text-sm text-zinc-900 shadow-lg">
+        <div class="absolute right-2 top-20 z-10 flex flex-col items-center gap-3">
+          ${role === "viewer" ? "" : `<button id="lv-mute" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Mute or unmute">🎤</button>
+          <button id="lv-cam" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Camera on or off">📹</button>
+          <button id="lv-flip" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Switch camera">🔄</button>`}
+          <button id="lv-fx" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Filters">✨</button>
+          <button id="lv-share" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Share live link">🔗</button>
+        </div>
+        <div id="lv-menu" class="hidden absolute right-16 top-20 z-20 w-56 space-y-2 rounded-xl bg-white p-3 text-sm text-zinc-900 shadow-lg">
           <p class="text-xs font-bold text-zinc-500">Filters</p>
           <div id="lv-filters" class="flex flex-wrap gap-2"></div>
-          ${role === "viewer" ? "" : `<button id="lv-mute" class="btn-ghost w-full py-2 text-sm">Mute</button>`}
-          ${role === "host" ? `<button id="lv-add" class="btn-primary w-full py-2 text-sm">+ Add co-host</button>` : ""}
-          ${role === "viewer" ? `<button id="lv-join" class="btn-primary w-full py-2 text-sm">+ Join live</button>` : ""}
         </div>
         <div id="lv-hearts" class="pointer-events-none absolute inset-0 z-10 overflow-hidden"></div>
         <div id="lv-chat" class="absolute bottom-2 left-3 z-10 flex max-h-[32%] w-[70%] flex-col justify-end gap-1 overflow-hidden text-sm"></div>
@@ -1349,19 +1354,18 @@
         ${["❤️", "😢", "🔥", "👏", "😂", "😍"].map((e) => `<button data-react="${e}" class="rounded-full bg-white/15 px-3 py-1 text-xl">${e}</button>`).join("")}
       </div>
       <div class="flex items-center gap-2 px-3 pb-3 pt-1">
+        ${role === "host" ? `<button id="lv-add" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-sm" aria-label="Add co-host">👤+</button>` : ""}
+        ${role === "viewer" ? `<button id="lv-join" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-sm" aria-label="Ask to join">👤+</button>` : ""}
+        <button id="lv-qa" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Question">❓</button>
+        <button id="lv-gift" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send gift">🎁</button>
         <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full bg-white/15 px-4 py-2 text-sm text-white placeholder-white/60 outline-none" placeholder="Say something" />
         <button id="lv-send" class="shrink-0 rounded-full bg-zing-pink px-3 py-2 text-sm font-bold" aria-label="Send comment">➤</button>
-        <button id="lv-heart" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send heart">❤️</button>
-        <button id="lv-gift" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send gift">🎁</button>
       </div>
     `;
     $("#app").appendChild(overlay);
 
     overlay.querySelector("#lv-close").addEventListener("click", () => leaveLive());
-    overlay.querySelector("#lv-heart").addEventListener("click", () => {
-      sendData({ t: "heart" });
-      floatHeart("❤️");
-    });
+
     overlay.querySelector("#lv-gift").addEventListener("click", openGiftSheet);
     overlay.querySelectorAll("[data-react]").forEach((b) => b.addEventListener("click", () => {
       sendData({ t: "react", emoji: b.dataset.react });
@@ -1373,8 +1377,9 @@
     });
     const sendChat = () => {
       const input = overlay.querySelector("#lv-msg");
-      const text = input.value.trim();
+      let text = input.value.trim();
       if (!text) return;
+      if (liveState && liveState.qa) text = "❓ " + text;
       input.value = "";
       const name = S.handle;
       sendData({ t: "chat", name, text });
@@ -1387,7 +1392,7 @@
     overlay.querySelector("#lv-mute")?.addEventListener("click", async (e) => {
       const on = liveRoom.localParticipant.isMicrophoneEnabled;
       await liveRoom.localParticipant.setMicrophoneEnabled(!on);
-      e.currentTarget.textContent = on ? "Unmute" : "Mute";
+      e.currentTarget.textContent = on ? "🔇" : "🎤";
     });
     overlay.querySelector("#lv-flip")?.addEventListener("click", async () => {
       const pub = liveRoom.localParticipant.getTrackPublication(LK.Track.Source.Camera);
@@ -1406,6 +1411,23 @@
     const fxRow = overlay.querySelector("#lv-filters");
     fxRow.innerHTML = Object.keys(LIVE_FX).map((n) => `<button data-fx="${n}" class="rounded-full bg-zinc-100 px-3 py-1 text-xs text-zinc-800">${n}</button>`).join("");
     overlay.querySelector("#lv-more")?.addEventListener("click", () => overlay.querySelector("#lv-menu").classList.toggle("hidden"));
+    overlay.querySelector("#lv-fx")?.addEventListener("click", () => overlay.querySelector("#lv-menu").classList.toggle("hidden"));
+    overlay.querySelector("#lv-cam")?.addEventListener("click", async (e) => {
+      const on = liveRoom.localParticipant.isCameraEnabled;
+      await liveRoom.localParticipant.setCameraEnabled(!on);
+      e.currentTarget.textContent = on ? "🚫" : "📹";
+    });
+    overlay.querySelector("#lv-share")?.addEventListener("click", async () => {
+      const url = `${location.origin}${location.pathname}`;
+      const text = `Watch me live on ZingTok: ${url}`;
+      try { await navigator.clipboard.writeText(text); toast("Live link copied"); } catch { toast(url); }
+    });
+    overlay.querySelector("#lv-qa")?.addEventListener("click", (e) => {
+      if (!liveState) return;
+      liveState.qa = !liveState.qa;
+      e.currentTarget.classList.toggle("bg-zing-pink", liveState.qa);
+      toast(liveState.qa ? "Question mode is on. Your next messages are questions." : "Question mode is off");
+    });
     fxRow.querySelectorAll("[data-fx]").forEach((b) => b.addEventListener("click", () => {
       liveState.filter = b.dataset.fx;
       const v = liveState.tiles.get(S.user.id)?.querySelector("video");
