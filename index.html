@@ -1451,7 +1451,7 @@
         <div id="lv-chat" class="absolute bottom-20 left-3 z-10 flex max-h-[36%] w-[70%] flex-col gap-1 overflow-y-auto overscroll-contain text-sm" style="scrollbar-width:none"></div>
         <button id="lv-jump" class="hidden absolute bottom-20 right-3 z-20 rounded-full bg-zing-pink px-3 py-1 text-xs font-bold text-white shadow">↓ Jump to latest</button>
       </div>
-      <div id="lv-bottom" class="relative overflow-hidden pt-1" style="background:transparent">
+      <div id="lv-bottom" class="zt-meadow relative overflow-hidden pt-1" style="background-image:linear-gradient(rgba(255,255,255,0.10),rgba(255,255,255,0.10)),url('assets/meadow.jpg');background-repeat:no-repeat">
       <div class="zt-bflies pointer-events-none absolute inset-0"></div>
       <div class="relative z-10 flex justify-between px-3 pb-1">
         ${["❤️", "😢", "🔥", "👏", "😂", "😍"].map((e) => `<button data-react="${e}" class="rounded-full bg-white/80 px-3 py-1 text-xl shadow">${e}</button>`).join("")}
@@ -1931,19 +1931,48 @@
     return date.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true }) + " IST";
   }
 
-  // Soft butterflies that float behind the bottom bar. Only decoration: they do not catch taps.
+  // Soft butterflies with peacock-feather colours (teal, blue, emerald, turquoise) and eye spots.
+  // They float behind the bottom bar and do not catch taps.
   function injectButterflyStyle() {
     if (document.getElementById("zt-bfly-style")) return;
     const st = document.createElement("style");
     st.id = "zt-bfly-style";
-    st.textContent = "@keyframes zt-fly{0%{transform:translate(0,0) rotate(-8deg)}25%{transform:translate(28px,-16px) rotate(6deg)}50%{transform:translate(-10px,-30px) rotate(-6deg)}75%{transform:translate(22px,-12px) rotate(8deg)}100%{transform:translate(0,0) rotate(-8deg)}}@keyframes zt-flap{0%,100%{transform:scaleX(1)}50%{transform:scaleX(.55)}}.zt-bfly{position:absolute;opacity:.5;animation:zt-fly var(--d) ease-in-out infinite;pointer-events:none}.zt-bfly span{display:inline-block;animation:zt-flap .6s ease-in-out infinite}";
+    st.textContent = "@keyframes zt-fly{0%{transform:translate(0,0) rotate(-8deg)}25%{transform:translate(26px,-14px) rotate(6deg)}50%{transform:translate(-10px,-28px) rotate(-6deg)}75%{transform:translate(20px,-10px) rotate(8deg)}100%{transform:translate(0,0) rotate(-8deg)}}@keyframes zt-flap{0%,100%{transform:scaleX(1)}50%{transform:scaleX(.5)}}@keyframes zt-sway{0%,100%{background-position:47% 100%}50%{background-position:53% 100%}}.zt-bfly{position:absolute;opacity:.85;animation:zt-fly var(--d) ease-in-out infinite;pointer-events:none}.zt-bfly span{display:inline-block;animation:zt-flap .6s ease-in-out infinite}.zt-meadow{background-size:108% auto;animation:zt-sway 9s ease-in-out infinite}";
     document.head.appendChild(st);
+  }
+  const PEACOCK = ["#0F9D9A", "#1E6FD9", "#059669", "#06B6D4", "#0E7490", "#14B8A6"];
+  function butterflySvg(c) {
+    return `<svg viewBox="0 0 48 36" width="30" height="23" aria-hidden="true">
+      <path d="M24 18 C10 0 0 6 4 16 C6 22 14 24 24 18Z" fill="${c}"/>
+      <path d="M24 18 C38 0 48 6 44 16 C42 22 34 24 24 18Z" fill="${c}"/>
+      <path d="M24 18 C12 26 6 34 14 34 C20 34 24 26 24 18Z" fill="#0B4F6C"/>
+      <path d="M24 18 C36 26 42 34 34 34 C28 34 24 26 24 18Z" fill="#0B4F6C"/>
+      <circle cx="11" cy="13" r="3.4" fill="#E0FFF9"/><circle cx="11" cy="13" r="1.7" fill="#0B3D91"/>
+      <circle cx="37" cy="13" r="3.4" fill="#E0FFF9"/><circle cx="37" cy="13" r="1.7" fill="#0B3D91"/>
+      <rect x="23" y="10" width="2" height="16" rx="1" fill="#0B3D91"/>
+    </svg>`;
   }
   function buildButterflies(box) {
     if (!box) return;
     injectButterflyStyle();
-    box.innerHTML = Array.from({ length: 7 }, (_, i) =>
-      `<div class="zt-bfly" style="left:${(i * 137) % 90}%;top:${(i * 53) % 70}%;--d:${9 + (i % 5) * 2}s;animation-delay:-${i * 1.7}s;font-size:${14 + (i % 3) * 4}px"><span>🦋</span></div>`).join("");
+    box.innerHTML = Array.from({ length: 14 }, (_, i) =>
+      `<div class="zt-bfly" style="left:${(i * 71) % 92}%;top:${(i * 37) % 78}%;--d:${8 + (i % 6) * 2}s;animation-delay:-${i * 1.3}s"><span>${butterflySvg(PEACOCK[i % PEACOCK.length])}</span></div>`).join("");
+  }
+
+  // A small loading card while the video is saved or deleted. It closes with the live screen.
+  function showSavingCard(keep) {
+    const host = $("#live");
+    if (!host) return;
+    host.querySelector("#lv-saving")?.remove();
+    const card = document.createElement("div");
+    card.id = "lv-saving";
+    card.className = "absolute inset-0 z-[95] flex items-center justify-center bg-black/60 p-6";
+    card.innerHTML = `<div class="w-full max-w-xs rounded-2xl bg-white p-5 text-center text-zinc-900 shadow-lg">
+      <div class="mx-auto mb-3 h-10 w-10 animate-spin rounded-full border-4 border-zinc-200 border-t-zing-pink"></div>
+      <p class="font-bold">${keep ? "Saving your live video" : "Deleting your live video"}</p>
+      <p class="mt-1 text-sm text-zinc-500">Keep this screen open. This only takes a moment.</p>
+    </div>`;
+    host.appendChild(card);
   }
 
   // Ends the host's live. keep=true saves the recording to the Live tab; keep=false deletes it.
@@ -1954,7 +1983,7 @@
     live.ending = true;
     live.keepReplay = keep;
     closeSheet();
-    toast(keep ? "Saving your live video. Please keep this screen open." : "Deleting this live video…");
+    showSavingCard(keep);
     await sendData({ t: "end" }).catch(() => {});
     await sb.rpc("end_live", { p_session: live.id }).catch(() => {});
     const rp = live.replay;
