@@ -1078,7 +1078,7 @@
     openSheet(`
       <div class="flex flex-col gap-3 p-4">
         <div class="flex items-center justify-between"><b class="text-lg">Go live</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
-        <input id="gl-title" maxlength="100" class="input" placeholder="Title of your live" />
+        <textarea id="gl-title" rows="3" maxlength="100" class="input resize-y" placeholder="Title, description and #hashtags"></textarea>
         <p class="text-sm text-zinc-400">Your first ${LIVE_FREE_MIN} minutes are free. After that, add time with points (10 points for every 30 minutes).</p>
         <p id="gl-msg" class="min-h-5 text-sm text-zinc-400"></p>
         <button id="gl-start" class="btn-primary">Start live</button>
@@ -1282,7 +1282,7 @@
       return toast(err.message);
     }
     closeLive(null, true);
-    liveState = { id: sessionId, role, hostId: info.hostId, title: info.title, expiresAt: Number(info.expiresAt), timer: null, facing: "user", tiles: new Map(), open: true, retries: 0, replay: null };
+    liveState = { id: sessionId, role, hostId: info.hostId, title: info.title, expiresAt: Number(info.expiresAt), timer: null, facing: "user", tiles: new Map(), open: true, retries: 0, replay: null, coins: {} };
     const overlay = document.createElement("section");
     overlay.id = "live";
     overlay.className = "absolute inset-0 z-[70] flex flex-col bg-black text-white";
@@ -1305,6 +1305,9 @@
         <div id="lv-hearts" class="pointer-events-none absolute inset-0 z-10 overflow-hidden"></div>
         <div id="lv-chat" class="absolute bottom-2 left-3 z-10 flex max-h-[32%] w-[70%] flex-col justify-end gap-1 overflow-hidden text-sm"></div>
       </div>
+      <div class="flex justify-between px-3 pb-1">
+        ${["❤️", "😢", "🔥", "👏", "😂", "😍"].map((e) => `<button data-react="${e}" class="rounded-full bg-white/15 px-3 py-1 text-xl">${e}</button>`).join("")}
+      </div>
       <div class="flex items-center gap-2 p-3">
         <input id="lv-msg" maxlength="200" class="flex-1 rounded-full bg-white/15 px-4 py-2 text-sm text-white outline-none" placeholder="Say something" />
         <button id="lv-heart" class="rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send heart">❤️</button>
@@ -1312,6 +1315,7 @@
         ${role === "viewer" ? "" : `<button id="lv-mute" class="rounded-full bg-white/15 px-3 py-2 text-sm">Mute</button>
         <button id="lv-flip" class="rounded-full bg-white/15 px-3 py-2 text-sm">Flip</button>`}
         ${role === "host" ? `<button id="lv-add" class="rounded-full bg-zing-pink px-3 py-2 text-sm font-bold">+ Add</button>` : ""}
+        ${role === "viewer" ? `<button id="lv-join" class="rounded-full bg-zing-pink px-3 py-2 text-sm font-bold" aria-label="Ask to join">+ Join</button>` : ""}
       </div>`;
     $("#app").appendChild(overlay);
 
@@ -1321,6 +1325,14 @@
       floatHeart("❤️");
     });
     overlay.querySelector("#lv-gift").addEventListener("click", openGiftSheet);
+    overlay.querySelectorAll("[data-react]").forEach((b) => b.addEventListener("click", () => {
+      sendData({ t: "react", emoji: b.dataset.react });
+      floatHeart(b.dataset.react);
+    }));
+    overlay.querySelector("#lv-join")?.addEventListener("click", () => {
+      sendData({ t: "request", from: S.user.id, name: S.handle });
+      toast("Request sent to the host");
+    });
     overlay.querySelector("#lv-msg").addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
       const text = e.currentTarget.value.trim();
@@ -1373,7 +1385,8 @@
       const el = document.createElement("div");
       el.className = "relative overflow-hidden bg-zinc-900";
       el.innerHTML = `<video autoplay playsinline muted class="h-full w-full object-cover"></video>
-        <span class="absolute bottom-2 left-2 rounded bg-black/50 px-2 py-0.5 text-xs">${esc(name)}</span>`;
+        <span class="absolute bottom-2 left-2 rounded bg-black/50 px-2 py-0.5 text-xs">${esc(name)}</span>
+        <span data-coins class="absolute right-2 top-2 rounded-full bg-zing-pink px-2 py-0.5 text-xs font-bold">🪙 ${fmt((liveState.coins || {})[identity] || 0)}</span>`;
       grid.appendChild(el);
       tile = el;
       liveState.tiles.set(identity, el);
@@ -1407,6 +1420,18 @@
     while (box.children.length > 40) box.firstChild.remove();
   }
 
+  // Coins a person has received in this live, shown on their tile.
+  function addCoins(identity, n) {
+    if (!liveState || !identity || !n) return;
+    liveState.coins = liveState.coins || {};
+    liveState.coins[identity] = (liveState.coins[identity] || 0) + Number(n);
+    const tile = liveState.tiles.get(identity);
+    if (tile) {
+      const badge = tile.querySelector("[data-coins]");
+      if (badge) badge.textContent = `🪙 ${fmt(liveState.coins[identity])}`;
+    }
+  }
+
   function floatHeart(emoji) {
     const host = $("#lv-hearts");
     if (!host) return;
@@ -1423,7 +1448,10 @@
     const me = S.user.id;
     if (m.t === "chat") return chatLine(m.name || "viewer", m.text || "");
     if (m.t === "heart") return floatHeart("❤️");
+    if (m.t === "react") return floatHeart(m.emoji || "❤️");
+    if (m.t === "request" && liveState.role === "host") return showRequest(m);
     if (m.t === "gift") {
+      addCoins(m.to, m.points);
       floatHeart(m.emoji || "🎁");
       return chatLine(m.name || "viewer", "sent a " + (m.gift || "gift"));
     }
@@ -1433,6 +1461,24 @@
       toast("The host removed you from the co-host spot");
       return reconnectAs("viewer");
     }
+  }
+
+  // A viewer asked to join: the host accepts (sends the co-host invite) or declines.
+  function showRequest(m) {
+    const box = $("#lv-invite");
+    if (!box) return;
+    box.classList.remove("hidden");
+    box.innerHTML = `<p class="text-sm font-bold">Join request</p>
+      <p class="mb-2 text-sm">@${esc((m.name || "viewer").replace("@", ""))} wants to join your live.</p>
+      <div class="flex gap-2"><button id="rq-yes" class="btn-primary flex-1 py-2 text-sm">Accept</button><button id="rq-no" class="btn-ghost flex-1 py-2 text-sm">Decline</button></div>`;
+    $("#rq-yes").addEventListener("click", async () => {
+      box.classList.add("hidden");
+      const { error } = await sb.rpc("invite_guest", { p_session: liveState.id, p_user: m.from });
+      if (error) return toast(error.message);
+      sendData({ t: "invite", to: m.from, name: S.handle });
+      toast("Invite sent");
+    });
+    $("#rq-no").addEventListener("click", () => box.classList.add("hidden"));
   }
 
   function showInvite(m) {
@@ -1520,9 +1566,11 @@
     const { data: left, error } = await sb.rpc("send_gift", { p_session: liveState.id, p_to: to, p_gift: name });
     if (error) return ($("#gift-msg").textContent = error.message);
     if ($("#gift-bal")) $("#gift-bal").textContent = fmt(left);
-    const { data: g } = await sb.from("gift_catalog").select("emoji").eq("name", name).maybeSingle();
+    const { data: g } = await sb.from("gift_catalog").select("emoji, points").eq("name", name).maybeSingle();
     const emoji = (g && g.emoji) || "🎁";
-    sendData({ t: "gift", gift: name, emoji, name: S.handle });
+    const points = (g && g.points) || 0;
+    sendData({ t: "gift", gift: name, emoji, points, to, name: S.handle });
+    addCoins(to, points);
     floatHeart(emoji);
     chatLine(S.handle, "sent a " + name);
     closeSheet();
