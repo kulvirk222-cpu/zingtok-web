@@ -1130,70 +1130,103 @@
     });
   }
 
-  // Records the host's own camera and microphone during a live (for the Live tab).
-  function startReplayRecording(room) {
+  // Live recording in parts. Each part is about 10 minutes, so each file stays under the storage size
+  // limit. A long live (1 to 12 hours) is saved as several parts, each one a video in the Live tab.
+  const REPLAY_PART_MS = 10 * 60000;
+  const REPLAY_MAX_MS = 12 * 3600000;
+  function replayMime() {
+    return ["video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp8,opus", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
+  }
+  function startLiveRecording(room, sid, uid, title) {
     try {
       const camPub = room.localParticipant.getTrackPublication(LK.Track.Source.Camera);
       const micPub = room.localParticipant.getTrackPublication(LK.Track.Source.Microphone);
       const tracks = [camPub && camPub.track && camPub.track.mediaStreamTrack, micPub && micPub.track && micPub.track.mediaStreamTrack].filter(Boolean);
       if (!tracks.length || typeof MediaRecorder === "undefined") return null;
-      const type = ["video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp8,opus", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
-      const rec = new MediaRecorder(new MediaStream(tracks), type ? { mimeType: type, videoBitsPerSecond: 800000 } : { videoBitsPerSecond: 800000 });
-      const chunks = [];
-      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-      rec.start(10000);
-      return { rec, chunks };
+      const rp = { sid, uid, title, tracks, part: 1, startedAt: Date.now(), running: true, discard: false, timer: null, rec: null, uploads: [], resolveFinished: null };
+      rp.finished = new Promise((res) => { rp.resolveFinished = res; });
+      recordReplayPart(rp);
+      return rp;
     } catch {
       return null;
     }
   }
-
-  // Saves the recording of a live as a video in the host's Live tab.
-  async function saveReplay(rp, sid, title, uid) {
-    if (!rp || !rp.chunks.length) return;
-    await new Promise((resolve) => {
-      if (rp.rec.state === "inactive") return resolve();
-      rp.rec.onstop = resolve;
-      rp.rec.stop();
-    });
-    const mime = (rp.rec.mimeType || "video/webm").split(";")[0];
-    const ext = mime.includes("mp4") ? "mp4" : "webm";
-    const blob = new Blob(rp.chunks, { type: mime });
+  function recordReplayPart(rp) {
+    const type = replayMime();
+    const opts = { videoBitsPerSecond: 450000, audioBitsPerSecond: 96000 };
+    if (type) opts.mimeType = type;
+    const rec = new MediaRecorder(new MediaStream(rp.tracks), opts);
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    rec.onstop = () => {
+      clearTimeout(rp.timer);
+      if (!rp.discard && chunks.length) {
+        const mime = (rec.mimeType || type || "video/webm").split(";")[0];
+        rp.uploads.push(uploadReplayPart(rp, new Blob(chunks, { type: mime }), mime, rp.part));
+      }
+      if (rp.running && !rp.discard && Date.now() - rp.startedAt < REPLAY_MAX_MS) {
+        rp.part += 1;
+        recordReplayPart(rp);
+      } else {
+        rp.running = false;
+        Promise.allSettled(rp.uploads).then(() => rp.resolveFinished && rp.resolveFinished());
+      }
+    };
+    rp.rec = rec;
+    rec.start(10000);
+    rp.timer = setTimeout(() => { if (rec.state !== "inactive") rec.stop(); }, REPLAY_PART_MS);
+  }
+  // keep=true saves what was recorded; keep=false throws it away.
+  function stopLiveRecording(rp, keep) {
+    if (!rp) return;
+    rp.running = false;
+    if (!keep) rp.discard = true;
+    if (rp.rec && rp.rec.state !== "inactive") rp.rec.stop();
+    else if (rp.resolveFinished) rp.resolveFinished();
+  }
+  // Uploads one part and adds it to the Live tab. Retries three times if the network drops.
+  async function uploadReplayPart(rp, blob, mime, part) {
     if (blob.size < 20000) return;
-    const file = new File([blob], `live.${ext}`, { type: mime });
-    const path = `${uid}/live-${sid}.${ext}`;
-    try {
-      toast("Saving your live video…");
-      await uploadFile(path, file, null);
-      let thumbUrl = null;
+    const ext = mime.includes("mp4") ? "mp4" : "webm";
+    const file = new File([blob], `live-p${part}.${ext}`, { type: mime });
+    const path = `${rp.uid}/live-${rp.sid}-p${part}.${ext}`;
+    let thumbUrl = null;
+    if (part === 1) {
       const thumb = await makeThumbnail(file).catch(() => null);
       if (thumb) {
         try {
-          const tp = `${uid}/live-${sid}-thumb.jpg`;
+          const tp = `${rp.uid}/live-${rp.sid}-thumb.jpg`;
           await uploadFile(tp, thumb, null);
           thumbUrl = publicUrl(tp);
         } catch { thumbUrl = null; }
       }
-      const { error } = await sb.from("videos").insert({
-        id: crypto.randomUUID(),
-        owner_id: uid,
-        handle: S.handle,
-        title: title || "Live",
-        caption: "",
-        sound: "Live",
-        tone: 0,
-        media_type: "video",
-        src: publicUrl(path),
-        thumbnail_url: thumbUrl,
-        hashtags: [],
-        subscribers_only: false,
-        is_private: false,
-        live_session_id: sid,
-      });
-      if (error) throw error;
-      toast("Live video saved to your Live tab");
-    } catch (err) {
-      toast("Could not save the live video: " + err.message);
+    }
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await uploadFile(path, file, null);
+        const { error } = await sb.from("videos").insert({
+          id: crypto.randomUUID(),
+          owner_id: rp.uid,
+          handle: S.handle,
+          title: `${rp.title || "Live"} · Part ${part}`,
+          caption: "",
+          sound: "Live",
+          tone: 0,
+          media_type: "video",
+          src: publicUrl(path),
+          thumbnail_url: thumbUrl,
+          hashtags: [],
+          subscribers_only: false,
+          is_private: false,
+          live_session_id: rp.sid,
+        });
+        if (error) throw error;
+        toast(`Live part ${part} saved to your Live tab`);
+        return;
+      } catch (err) {
+        if (attempt === 3) { toast(`Could not save live part ${part}: ${err.message}`); return; }
+        await new Promise((r) => setTimeout(r, 2000 * attempt));
+      }
     }
   }
 
@@ -1213,10 +1246,8 @@
 
   // Starts the host's recording once the camera is on (it was not on yet if the first try was blocked).
   function beginReplay() {
-    if (!liveState || liveState.role !== "host" || liveState.replay || !liveRoom) return;
-    const rp = startReplayRecording(liveRoom);
-    liveState.replay = rp;
-    if (rp) setTimeout(() => { if (rp.rec.state !== "inactive") rp.rec.stop(); }, 15 * 60000);
+    if (!liveState || liveState.role !== "host" || liveState.replay || !liveRoom || !S.user) return;
+    liveState.replay = startLiveRecording(liveRoom, liveState.id, S.user.id, liveState.title);
   }
 
   // A clear popup when the camera or microphone is blocked: the steps, a Retry button, and Close live.
@@ -1401,12 +1432,12 @@
         </div>
         <div id="lv-invite" class="hidden absolute left-3 right-3 top-14 z-20 rounded-xl bg-white p-3 text-zinc-900"></div>
         <div class="absolute right-2 top-20 z-10 flex flex-col items-center gap-3">
-          ${role === "viewer" ? "" : `<span id="lv-coins" class="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold">🪙 0</span>
-          <button id="lv-mute" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Mute or unmute">🎤</button>
-          <button id="lv-cam" class="flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-lg" aria-label="Video on or off">🎥</button>
-          <button id="lv-flip" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Switch camera">🔄</button>`}
-          <button id="lv-fx" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Filters">✨</button>
-          <button id="lv-share" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Share live link">🔗</button>
+          ${role === "viewer" ? "" : `<span id="lv-coins" class="rounded-full bg-gradient-to-r from-yellow-400 to-orange-500 px-2 py-0.5 text-xs font-bold text-black shadow">🪙 0</span>
+          <button id="lv-mute" class="h-10 w-10 rounded-full bg-gradient-to-br from-sky-400 to-blue-600 text-lg shadow" aria-label="Mute or unmute">🎤</button>
+          <button id="lv-cam" class="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-violet-500 to-fuchsia-600 text-lg shadow" aria-label="Video on or off">🎥</button>
+          <button id="lv-flip" class="h-10 w-10 rounded-full bg-gradient-to-br from-amber-400 to-orange-500 text-lg shadow" aria-label="Switch camera">🔄</button>`}
+          <button id="lv-fx" class="h-10 w-10 rounded-full bg-gradient-to-br from-pink-500 to-rose-500 text-lg shadow" aria-label="Filters">✨</button>
+          <button id="lv-share" class="h-10 w-10 rounded-full bg-gradient-to-br from-emerald-400 to-teal-500 text-lg shadow" aria-label="Share live link">🔗</button>
         </div>
         <div id="lv-menu" class="hidden absolute right-16 top-20 z-20 w-56 space-y-2 rounded-xl bg-white p-3 text-sm text-zinc-900 shadow-lg">
           <p class="text-xs font-bold text-zinc-500">Filters</p>
@@ -1427,7 +1458,7 @@
         ${role === "viewer" ? `<button id="lv-join" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-sm" aria-label="Ask to join">👤+</button>` : ""}
         <button id="lv-qa" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Question">❓</button>
         <button id="lv-gift" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send gift">🎁</button>
-        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full bg-white px-4 py-2 text-sm placeholder-zinc-500 outline-none" style="color:#111111;caret-color:#111111;background:#ffffff" placeholder="Say something" />
+        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full px-4 py-2 text-sm placeholder-white/70 outline-none" style="color:#FFFFFF;caret-color:#FFFFFF;background:rgba(0,0,0,0.72)" placeholder="Say something" />
         <button id="lv-send" class="shrink-0 rounded-full bg-zing-pink px-3 py-2 text-sm font-bold" aria-label="Send comment">➤</button>
       </div>
     `;
@@ -1641,7 +1672,7 @@
     for (const m of batch) {
       const p = document.createElement("p");
       p.className = "max-w-full break-words leading-snug";
-      p.style.textShadow = "0 1px 2px rgba(0,0,0,0.6)";
+      p.style.textShadow = "0 1px 3px rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.85)";
       p.innerHTML = `<b class="font-bold" style="color:${colourful ? chatColour(m.name) : "#ffffff"}">${esc(m.name)}</b> <span class="text-white">${esc(m.text)}</span>`;
       frag.appendChild(p);
     }
@@ -1906,11 +1937,7 @@
       liveState.open = false;
       clearInterval(liveState.timer);
       if (liveState.role === "host" && liveState.replay) {
-        if (liveState.keepReplay === false) {
-          if (liveState.replay.rec.state !== "inactive") liveState.replay.rec.stop();
-        } else if (S.user) {
-          saveReplay(liveState.replay, liveState.id, liveState.title, S.user.id);
-        }
+        stopLiveRecording(liveState.replay, liveState.keepReplay !== false);
       }
     }
     const room = liveRoom;
