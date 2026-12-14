@@ -1403,7 +1403,7 @@
         <div class="absolute right-2 top-20 z-10 flex flex-col items-center gap-3">
           ${role === "viewer" ? "" : `<span id="lv-coins" class="rounded-full bg-red-600 px-2 py-0.5 text-xs font-bold">🪙 0</span>
           <button id="lv-mute" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Mute or unmute">🎤</button>
-          <button id="lv-cam" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Camera on or off">📹</button>
+          <button id="lv-cam" class="flex h-10 w-10 items-center justify-center rounded-full bg-black/50 text-lg" aria-label="Video on or off">🎥</button>
           <button id="lv-flip" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Switch camera">🔄</button>`}
           <button id="lv-fx" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Filters">✨</button>
           <button id="lv-share" class="h-10 w-10 rounded-full bg-black/50 text-lg" aria-label="Share live link">🔗</button>
@@ -1413,9 +1413,11 @@
           <div id="lv-filters" class="flex flex-wrap gap-2"></div>
           <p class="text-xs font-bold text-zinc-500">Face overlays (only you see them)</p>
           <div id="lv-overlays" class="flex flex-wrap gap-2"></div>
+          <button id="lv-colour" class="btn-ghost w-full py-2 text-sm">Colourful chat: off</button>
         </div>
         <div id="lv-hearts" class="pointer-events-none absolute inset-0 z-10 overflow-hidden"></div>
-        <div id="lv-chat" class="absolute bottom-2 left-3 z-10 flex max-h-[32%] w-[70%] flex-col justify-end gap-1 overflow-hidden text-sm"></div>
+        <div id="lv-chat" class="absolute bottom-20 left-3 z-10 flex max-h-[36%] w-[70%] flex-col gap-1 overflow-y-auto overscroll-contain text-sm" style="scrollbar-width:none"></div>
+        <button id="lv-jump" class="hidden absolute bottom-20 right-3 z-20 rounded-full bg-zing-pink px-3 py-1 text-xs font-bold text-white shadow">↓ Jump to latest</button>
       </div>
       <div class="flex justify-between px-3 pb-1">
         ${["❤️", "😢", "🔥", "👏", "😂", "😍"].map((e) => `<button data-react="${e}" class="rounded-full bg-white/15 px-3 py-1 text-xl">${e}</button>`).join("")}
@@ -1510,12 +1512,30 @@
     overlay.querySelector("#lv-cam")?.addEventListener("click", async (e) => {
       const on = liveRoom.localParticipant.isCameraEnabled;
       await liveRoom.localParticipant.setCameraEnabled(!on);
-      e.currentTarget.textContent = on ? "🚫" : "📹";
+      e.currentTarget.classList.toggle("opacity-50", on);
+      e.currentTarget.classList.toggle("ring-2", on);
+      e.currentTarget.classList.toggle("ring-white/70", on);
     });
     overlay.querySelector("#lv-share")?.addEventListener("click", async () => {
       const url = `${location.origin}${location.pathname}`;
       const text = `Watch me live on ZingTok: ${url}`;
       try { await navigator.clipboard.writeText(text); toast("Live link copied"); } catch { toast(url); }
+    });
+    const chatBox = overlay.querySelector("#lv-chat");
+    chatQueue = [];
+    chatUnseen = 0;
+    chatBox.addEventListener("scroll", () => {
+      if (chatNearBottom(chatBox) && chatUnseen) { chatUnseen = 0; paintJump(); }
+    }, { passive: true });
+    overlay.querySelector("#lv-jump")?.addEventListener("click", () => {
+      chatBox.scrollTop = chatBox.scrollHeight;
+      chatUnseen = 0;
+      paintJump();
+    });
+    overlay.querySelector("#lv-colour")?.addEventListener("click", (e) => {
+      if (!liveState) return;
+      liveState.colourChat = !liveState.colourChat;
+      e.currentTarget.textContent = `Colourful chat: ${liveState.colourChat ? "on" : "off"}`;
     });
     overlay.querySelector("#lv-qa")?.addEventListener("click", (e) => {
       if (!liveState) return;
@@ -1584,14 +1604,53 @@
     $("#lv-views").textContent = `${fmt(n)} watching`;
   }
 
+  // Chat: incoming messages are queued and drawn in small batches. At most 200 stay on screen, so
+  // thousands of messages do not slow the phone. If you scroll up to read, the list stays put and a
+  // "Jump to latest" button shows how many new messages arrived.
+  const CHAT_MAX = 200;
+  const CHAT_COLOURS = ["#FF5C8A", "#25F4EE", "#FFD60A", "#A78BFA", "#34D399", "#F97316"];
+  let chatQueue = [];
+  let chatFlushing = false;
+  let chatUnseen = 0;
+  function chatColour(name) {
+    let h = 0;
+    for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return CHAT_COLOURS[h % CHAT_COLOURS.length];
+  }
+  function chatNearBottom(box) { return box.scrollHeight - box.scrollTop - box.clientHeight < 60; }
+  function paintJump() {
+    const btn = $("#lv-jump");
+    if (!btn) return;
+    btn.classList.toggle("hidden", chatUnseen === 0);
+    btn.textContent = `↓ ${chatUnseen > 0 ? fmt(chatUnseen) + " new · " : ""}Jump to latest`;
+  }
   function chatLine(name, text) {
+    chatQueue.push({ name: String(name || "viewer"), text: String(text || "") });
+    if (chatQueue.length > 500) chatQueue.splice(0, chatQueue.length - 500);
+    if (!chatFlushing) { chatFlushing = true; requestAnimationFrame(flushChat); }
+  }
+  function flushChat() {
+    chatFlushing = false;
     const box = $("#lv-chat");
-    if (!box) return;
-    const p = document.createElement("p");
-    p.className = "rounded-lg bg-black/40 px-2 py-1";
-    p.innerHTML = `<b>${esc(name)}</b> ${esc(text)}`;
-    box.appendChild(p);
-    while (box.children.length > 40) box.firstChild.remove();
+    if (!box) { chatQueue = []; return; }
+    const batch = chatQueue.splice(0, 40);
+    if (!batch.length) return;
+    const wasNear = chatNearBottom(box);
+    const colourful = !!(liveState && liveState.colourChat);
+    const frag = document.createDocumentFragment();
+    for (const m of batch) {
+      const p = document.createElement("p");
+      p.className = "max-w-full break-words leading-snug";
+      p.style.textShadow = "0 1px 2px rgba(0,0,0,0.6)";
+      p.innerHTML = `<b class="font-bold" style="color:${colourful ? chatColour(m.name) : "#ffffff"}">${esc(m.name)}</b> <span class="text-white">${esc(m.text)}</span>`;
+      frag.appendChild(p);
+    }
+    box.appendChild(frag);
+    while (box.children.length > CHAT_MAX) box.removeChild(box.firstElementChild);
+    if (wasNear) { box.scrollTop = box.scrollHeight; chatUnseen = 0; }
+    else { chatUnseen += batch.length; }
+    paintJump();
+    if (chatQueue.length) { chatFlushing = true; requestAnimationFrame(flushChat); }
   }
 
   // Coins a person has received in this live, shown on their tile.
