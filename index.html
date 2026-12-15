@@ -1294,7 +1294,6 @@
       const ok = await tryEnableMedia();
       if (ok) {
         pop.remove();
-        beginReplay();
         toast("Camera and microphone are on");
       } else {
         $("#mp-msg").textContent = "Still blocked. Follow the steps above, then tap Retry.";
@@ -1612,7 +1611,7 @@
       if (data && liveState && liveState.id === sessionId) liveState.startedAt = Number(data.started_at);
     });
     tickTimer();
-    beginReplay();
+    if (role === "host") startServerRecording(liveState.id);
     if (role === "host") toast("You are live");
   }
 
@@ -1999,8 +1998,24 @@
     host.appendChild(spin);
   }
 
-  // Ends the host's live. keep=true saves the recording to the Live tab; keep=false deletes it.
-  // The recording is finished and uploaded BEFORE the room is disconnected, so nothing is cut off.
+  // Asks the server to start recording this live (one MP4 file, written straight to Storage).
+  async function startServerRecording(sid) {
+    try {
+      const { data } = await sb.auth.getSession();
+      const r = await fetch("/api/live-start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token || ""}` },
+        body: JSON.stringify({ session: sid }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) toast("Recording could not start: " + (j.error || r.status));
+    } catch (err) {
+      toast("Recording could not start: " + err.message);
+    }
+  }
+
+  // Ends the host's live. keep=true: the server finishes the recording and saves it to the Live tab.
+  // keep=false: the recording is deleted. The live closes at once; the server works in the background.
   async function endHostLive(keep) {
     if (!liveState || liveState.ending) return;
     const live = liveState;
@@ -2010,13 +2025,20 @@
     showSavingCard(keep);
     await sendData({ t: "end" }).catch(() => {});
     await sb.rpc("end_live", { p_session: live.id }).catch(() => {});
-    const rp = live.replay;
-    live.replay = null;
-    if (rp) {
-      stopLiveRecording(rp, keep);
-      await Promise.race([rp.finished, new Promise((resolve) => setTimeout(resolve, 4000))]);
+    try {
+      const { data } = await sb.auth.getSession();
+      const r = await fetch("/api/live-stop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token || ""}` },
+        body: JSON.stringify({ session: live.id, keep }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) toast("Could not stop the recording: " + (j.error || r.status));
+      else toast(keep ? "Live ended. Your video is being saved to your Live tab." : "Live ended. Video deleted.");
+    } catch (err) {
+      toast("Could not stop the recording: " + err.message);
     }
-    closeLive(keep ? "Live ended. Your video is saved in the background and will appear in your Live tab." : "Live ended. Video deleted.");
+    closeLive(null, true);
   }
 
   async function leaveLive() {

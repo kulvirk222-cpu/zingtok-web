@@ -1,0 +1,26 @@
+// Ends the server recording of a live (the host pressed Save or Delete). Returns quickly;
+// the file is finished by LiveKit and saved to the Live tab by the webhook (api/livekit-webhook.js).
+const { egressCall, getUserId, svcGet, svcPatch } = require("../lib/livekit.js");
+
+module.exports = async function handler(req, res) {
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "POST") return res.status(405).json({ error: "Use POST" });
+  const auth = req.headers.authorization || "";
+  const userToken = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+  const sid = req.body && req.body.session;
+  const keep = !(req.body && req.body.keep === false);
+  if (!userToken || typeof sid !== "string") return res.status(400).json({ error: "Missing sign-in or session" });
+
+  try {
+    const uid = await getUserId(userToken);
+    if (!uid) return res.status(401).json({ error: "Sign in again" });
+    const live = await svcGet(`live_sessions?id=eq.${encodeURIComponent(sid)}&select=id,host_id,egress_id`);
+    if (!live || live.host_id !== uid) return res.status(403).json({ error: "Only the host can end this live" });
+
+    if (live.egress_id) await egressCall("StopEgress", { egress_id: live.egress_id });
+    await svcPatch(`live_sessions?id=eq.${encodeURIComponent(sid)}`, { ended_at: Date.now(), keep_recording: keep });
+    return res.status(200).json({ ok: true, keep });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+};
