@@ -26,10 +26,12 @@ module.exports = async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   if (req.method !== "POST") return res.status(405).json({ error: "Use POST" });
 
-  const apiKey = process.env.LIVEKIT_API_KEY;
-  const apiSecret = process.env.LIVEKIT_API_SECRET;
-  const url = process.env.LIVEKIT_URL;
-  if (!apiKey || !apiSecret || !url) return res.status(500).json({ error: "Live is not configured yet" });
+  // Trim spaces or line breaks that can come from copy-paste in Vercel; they break the token signature.
+  const apiKey = (process.env.LIVEKIT_API_KEY || "").trim();
+  const apiSecret = (process.env.LIVEKIT_API_SECRET || "").trim();
+  const url = (process.env.LIVEKIT_URL || "").trim();
+  const missing = [!apiKey && "LIVEKIT_API_KEY", !apiSecret && "LIVEKIT_API_SECRET", !url && "LIVEKIT_URL"].filter(Boolean);
+  if (missing.length) return res.status(500).json({ error: "Live is not configured: " + missing.join(", ") + " missing in Vercel" });
 
   const auth = req.headers.authorization || "";
   const userToken = auth.startsWith("Bearer ") ? auth.slice(7) : "";
