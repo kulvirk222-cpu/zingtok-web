@@ -1146,6 +1146,7 @@
       const rp = { sid, uid, title, tracks, part: 1, startedAt: Date.now(), running: true, discard: false, timer: null, rec: null, uploads: [], resolveFinished: null };
       rp.finished = new Promise((res) => { rp.resolveFinished = res; });
       recordReplayPart(rp);
+      toast(`Recording started (${tracks.length} tracks, ${tracks.map((t) => t.readyState).join("/")})`);
       return rp;
     } catch (err) {
       toast("Recording could not start on this phone: " + (err && err.message ? err.message : "unknown error"));
@@ -1166,6 +1167,7 @@
     rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
     rec.onstop = () => {
       clearTimeout(rp.timer);
+      if (!rp.discard && !chunks.length) toast(`Live part ${rp.part}: the recorder produced no video data`);
       if (!rp.discard && chunks.length) {
         const mime = (rec.mimeType || type || "video/webm").split(";")[0];
         rp.uploads.push(uploadReplayPart(rp, new Blob(chunks, { type: mime }), mime, rp.part));
@@ -1199,7 +1201,8 @@
   // Uploads one part, then adds it to the Live tab. The video goes first; the thumbnail is optional.
   // Retries three times if the network drops.
   async function uploadReplayPart(rp, blob, mime, part) {
-    if (blob.size < 20000) return;
+    if (blob.size < 20000) { toast(`Live part ${part} is too small to save (${blob.size} bytes)`); return; }
+    toast(`Uploading live part ${part} (${Math.round(blob.size / 1048576)} MB)…`);
     const ext = mime.includes("mp4") ? "mp4" : "webm";
     const file = new File([blob], `live-p${part}.${ext}`, { type: mime });
     const path = `${rp.uid}/live-${rp.sid}-p${part}.${ext}`;
