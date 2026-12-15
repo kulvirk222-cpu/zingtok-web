@@ -1191,29 +1191,36 @@
     else if (rp.resolveFinished) rp.resolveFinished();
   }
   // Uploads one part and adds it to the Live tab. Retries three times if the network drops.
+  // Waits at most `ms` for a promise, then gives up (returns null). Stops a slow step from blocking the save.
+  function withTimeout(promise, ms) {
+    return Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(null), ms))]);
+  }
+
+  // Uploads one part, then adds it to the Live tab. The video goes first; the thumbnail is optional.
+  // Retries three times if the network drops.
   async function uploadReplayPart(rp, blob, mime, part) {
     if (blob.size < 20000) return;
     const ext = mime.includes("mp4") ? "mp4" : "webm";
     const file = new File([blob], `live-p${part}.${ext}`, { type: mime });
     const path = `${rp.uid}/live-${rp.sid}-p${part}.${ext}`;
-    let thumbUrl = null;
-    if (part === 1) {
-      const thumb = await makeThumbnail(file).catch(() => null);
-      if (thumb) {
-        try {
-          const tp = `${rp.uid}/live-${rp.sid}-thumb.jpg`;
-          await uploadFile(tp, thumb, null);
-          thumbUrl = publicUrl(tp);
-        } catch { thumbUrl = null; }
-      }
-    }
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         await uploadFile(path, file, null);
+        let thumbUrl = null;
+        if (part === 1) {
+          const thumb = await withTimeout(makeThumbnail(file).catch(() => null), 4000);
+          if (thumb) {
+            try {
+              const tp = `${rp.uid}/live-${rp.sid}-thumb.jpg`;
+              await uploadFile(tp, thumb, null);
+              thumbUrl = publicUrl(tp);
+            } catch { thumbUrl = null; }
+          }
+        }
         const { error } = await sb.from("videos").insert({
           id: crypto.randomUUID(),
           owner_id: rp.uid,
-          handle: S.handle,
+          handle: S.handle || "@user",
           title: `${rp.title || "Live"} · Part ${part}`,
           caption: "",
           sound: "Live",
@@ -1428,10 +1435,10 @@
             <span id="lv-views" class="shrink-0 rounded bg-black/50 px-2 py-0.5 text-xs">0 watching</span>
           </div>
           <div class="flex shrink-0 items-center gap-2">
+            <span id="lv-time" class="rounded-full bg-black/40 px-3 py-1 text-xs font-bold tabular-nums text-white">0:00</span>
             <button id="lv-close" class="rounded-full bg-red-600 px-3 py-1 text-sm font-bold" aria-label="${role === "host" ? "End live" : "Leave live"}">${role === "host" ? "⏹" : "Leave"}</button>
           </div>
         </div>
-        <div id="lv-time" class="absolute left-1/2 top-14 z-10 -translate-x-1/2 rounded-full bg-black/40 px-3 py-0.5 text-xs font-bold tabular-nums text-white"></div>
         <div id="lv-extend" class="hidden absolute left-3 right-3 top-24 z-20 flex items-center justify-between rounded-xl bg-white p-3 text-zinc-900">
           <span class="text-sm">Your live time is ending. Add 30 minutes for 10 points?</span>
           <button id="lv-extend-btn" class="btn-primary px-3 py-1 text-sm">Add time</button>
@@ -1977,20 +1984,16 @@
       `<div class="zt-bfly" style="left:${it.x};top:${it.y};--d:${it.d}s;animation-delay:-${i * 1.4}s"><span>${butterflySvg(it.s, BFLY_BLUES[i % BFLY_BLUES.length], "zb" + i)}</span></div>`).join("");
   }
 
-  // A small loading card while the video is saved or deleted. It closes with the live screen.
+  // While saving or deleting: only a small spinning circle at the top right. No popup.
   function showSavingCard(keep) {
     const host = $("#live");
     if (!host) return;
     host.querySelector("#lv-saving")?.remove();
-    const card = document.createElement("div");
-    card.id = "lv-saving";
-    card.className = "absolute inset-0 z-[95] flex items-center justify-center bg-black/60 p-6";
-    card.innerHTML = `<div class="w-full max-w-xs rounded-2xl bg-white p-5 text-center text-zinc-900 shadow-lg">
-      <div class="mx-auto mb-3 h-10 w-10 animate-spin rounded-full border-4 border-zinc-200 border-t-zing-pink"></div>
-      <p class="font-bold">${keep ? "Saving your live video" : "Deleting your live video"}</p>
-      <p class="mt-1 text-sm text-zinc-500">Keep this screen open. This only takes a moment.</p>
-    </div>`;
-    host.appendChild(card);
+    const spin = document.createElement("div");
+    spin.id = "lv-saving";
+    spin.setAttribute("aria-label", keep ? "Saving" : "Deleting");
+    spin.className = "pointer-events-none absolute right-16 top-3 z-[60] h-6 w-6 animate-spin rounded-full border-[3px] border-white/40 border-t-white";
+    host.appendChild(spin);
   }
 
   // Ends the host's live. keep=true saves the recording to the Live tab; keep=false deletes it.
@@ -2008,7 +2011,7 @@
     live.replay = null;
     if (rp) {
       stopLiveRecording(rp, keep);
-      await Promise.race([rp.finished, new Promise((resolve) => setTimeout(resolve, 5000))]);
+      await Promise.race([rp.finished, new Promise((resolve) => setTimeout(resolve, 4000))]);
     }
     closeLive(keep ? "Live ended. Your video is saved in the background and will appear in your Live tab." : "Live ended. Video deleted.");
   }
