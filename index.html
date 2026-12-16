@@ -3261,6 +3261,16 @@
     </button>`;
   }
 
+  // Plain-language next step for the known storage and recording errors.
+  function recordingHint(err) {
+    if (/InvalidAccessKeyId/.test(err)) return "The S3 Access Key ID in Vercel is wrong or was deleted. In Supabase > Storage > S3 Connection, create a new key, then update S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY in Vercel and redeploy.";
+    if (/SignatureDoesNotMatch/.test(err)) return "The S3 Secret Access Key in Vercel does not belong to the Access Key ID. Copy both again from the same key in Supabase, then redeploy.";
+    if (/NoSuchBucket/.test(err)) return "S3_BUCKET must be exactly: videos";
+    if (/413|too large|EntityTooLarge/i.test(err)) return "The file is larger than the bucket limit. Check the file size limit of the videos bucket.";
+    if (/no recording/i.test(err)) return "LiveKit has no recording for this live. Check that Egress is enabled in LiveKit.";
+    return "";
+  }
+
   // Asks the server to save any finished live recording of this user. Returns per-live results.
   async function syncLiveRecordings() {
     try {
@@ -3301,7 +3311,7 @@
         const results = await syncLiveRecordings();
         if (S.profileTab !== tab) return;
         notice = results.filter((r) => r.state === "failed" || r.state === "error" || r.state === "not-found" || r.state === "processing").map((r) =>
-          `<p class="col-span-3 mb-2 rounded-lg bg-zinc-800 p-2 text-xs text-zinc-200">${r.state === "processing" ? "Still saving your live video. Please wait a minute and open this tab again." : "Recording problem: " + esc(r.error || r.state)}</p>`).join("");
+          `<p class="col-span-3 mb-2 rounded-lg bg-zinc-800 p-2 text-xs text-zinc-200">${r.state === "processing" ? "Still saving your live video. Please wait a minute and open this tab again." : "Recording problem: " + esc(r.error || r.state) + "<br>" + esc(recordingHint(r.error || ""))}</p>`).join("");
       }
       const { data: rows, error } = await sb.from("videos").select("*")
         .eq("owner_id", S.profileOwnerId).not("live_session_id", "is", null).order("created_at", { ascending: false }).limit(60);
