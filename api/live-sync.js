@@ -12,7 +12,8 @@ module.exports = async function handler(req, res) {
   try {
     const uid = await getUserId(userToken);
     if (!uid) return res.status(401).json({ error: "Sign in again" });
-    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    // started_at is stored as milliseconds since 1970 (a number), so the window is a number too.
+    const since = Date.now() - 24 * 3600 * 1000;
     const lives = await svcList(`live_sessions?host_id=eq.${encodeURIComponent(uid)}&ended_at=not.is.null&egress_id=not.is.null&started_at=gte.${encodeURIComponent(since)}&select=id,egress_id,started_at&order=started_at.desc&limit=3`);
 
     const results = [];
