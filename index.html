@@ -1398,12 +1398,8 @@
       .on(LK.RoomEvent.Disconnected, (reason) => {
         console.warn("LiveKit disconnected:", reason);
         if (room !== liveRoom || !liveState || !liveState.open) return;
-        liveState.retries = (liveState.retries || 0) + 1;
-        if (liveState.retries <= 3) {
-          setTimeout(() => { if (liveState && liveState.open) reconnectAs(liveState.role); }, 1500 * liveState.retries);
-        } else {
-          showLiveError("The connection to the live ended (reason: " + String(reason ?? "unknown") + ").", liveState.role);
-        }
+        liveState.connected = false;
+        scheduleReconnect("Connection dropped (" + String(reason ?? "unknown") + ").");
       });
     await room.connect(info.url, info.token);
     if (role !== "viewer" && info.canPublish) {
@@ -1411,7 +1407,8 @@
       if (!ok) showMediaPopup();
     }
     updateViewers();
-    if (liveState) liveState.retries = 0;
+    if (liveState) { liveState.retries = 0; liveState.retryCount = 0; liveState.connected = true; }
+    clearLiveStatus();
   }
 
   async function openLiveRoom(sessionId, role) {
@@ -1605,8 +1602,8 @@
       await connectRoom(info, role);
     } catch (err) {
       console.error("LiveKit connect failed:", err);
-      showLiveError("Could not connect: " + (err && err.message ? err.message : String(err)), role);
-      return;
+      liveState.connected = false;
+      scheduleReconnect("Could not connect: " + (err && err.message ? err.message : String(err)) + ".");
     }
     liveState.timer = setInterval(tickTimer, 1000);
     sb.from("live_sessions").select("started_at").eq("id", sessionId).maybeSingle().then(({ data }) => {
@@ -1807,7 +1804,9 @@
       toast(role === "guest" ? "You are a co-host now" : "You are watching");
     } catch (err) {
       console.error("LiveKit reconnect failed:", err);
-      showLiveError("Could not reconnect: " + (err && err.message ? err.message : String(err)), liveState ? liveState.role : "viewer");
+      const msg = err && err.message ? err.message : String(err);
+      if (/ended/i.test(msg)) return closeLive("This live has ended.", true);
+      if (liveState) { liveState.connected = false; scheduleReconnect("Could not reconnect: " + msg + "."); }
     }
   }
 
@@ -2077,21 +2076,40 @@
     closeLive(null);
   }
 
-  // Keeps the live screen open and shows the real error, so it can be read. Nothing closes by itself.
-  function showLiveError(msg, retryRole) {
+  // A small status line on the live screen. It never covers the live and never closes it.
+  function setLiveStatus(msg, onRetry) {
     const host = $("#live");
-    if (!host) return toast(msg);
-    host.querySelector("#lv-error")?.remove();
-    const box = document.createElement("div");
-    box.id = "lv-error";
-    box.className = "absolute inset-x-4 top-1/2 z-[75] -translate-y-1/2 rounded-2xl bg-white p-4 text-zinc-900 shadow-xl";
-    box.innerHTML = `<p class="mb-2 text-sm font-bold text-red-600">The live could not run</p>
-      <p class="mb-3 break-words text-sm">${esc(msg)}</p>
-      <div class="flex gap-2">${retryRole ? '<button id="lv-retry" class="btn-primary flex-1 py-2 text-sm">Try again</button>' : ""}
-      <button id="lv-err-close" class="btn-ghost flex-1 py-2 text-sm">Close</button></div>`;
-    host.appendChild(box);
-    box.querySelector("#lv-err-close").onclick = () => closeLive(null, true);
-    box.querySelector("#lv-retry")?.addEventListener("click", () => { box.remove(); reconnectAs(retryRole); });
+    if (!host) return;
+    let pill = host.querySelector("#lv-status");
+    if (!pill) {
+      pill = document.createElement("div");
+      pill.id = "lv-status";
+      pill.className = "absolute left-3 right-3 top-24 z-[15] flex items-center justify-between gap-2 rounded-xl bg-black/70 px-3 py-2 text-xs text-white";
+      host.appendChild(pill);
+    }
+    pill.innerHTML = `<span class="min-w-0 break-words">${esc(msg)}</span>${onRetry ? '<button id="lv-status-retry" class="shrink-0 rounded-full bg-white px-3 py-1 font-bold text-zinc-900">Retry</button>' : ""}`;
+    pill.querySelector("#lv-status-retry")?.addEventListener("click", onRetry);
+  }
+  function clearLiveStatus() {
+    $("#live")?.querySelector("#lv-status")?.remove();
+  }
+
+  // Reconnects in the background with a growing wait (3s, 6s, ... up to 30s). The live keeps running on screen.
+  function scheduleReconnect(why) {
+    if (!liveState || !liveState.open) return;
+    clearTimeout(liveState.reconnectTimer);
+    liveState.retryCount = (liveState.retryCount || 0) + 1;
+    const n = liveState.retryCount;
+    const wait = Math.min(3000 * n, 30000);
+    setLiveStatus(`${why} Reconnecting in ${Math.round(wait / 1000)}s (attempt ${n}).`, () => {
+      if (!liveState) return;
+      liveState.retryCount = 0;
+      clearTimeout(liveState.reconnectTimer);
+      reconnectAs(liveState.role);
+    });
+    liveState.reconnectTimer = setTimeout(() => {
+      if (liveState && liveState.open && !liveState.connected) reconnectAs(liveState.role);
+    }, wait);
   }
 
   // Closes the live screen. quiet=true hides the notice (used when a new live starts).
