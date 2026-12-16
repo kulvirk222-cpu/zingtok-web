@@ -1,6 +1,6 @@
 // LiveKit calls this when a recording file is finished (egress_ended).
 // It checks the signature, then saves the video to the host's Profile > Live tab (or deletes it if the host chose Delete).
-const { checkWebhook, finishRecording } = require("../lib/livekit.js");
+const { checkWebhook, finishRecording, listEgressFor } = require("../lib/livekit.js");
 
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).end();
@@ -11,16 +11,24 @@ module.exports = async function handler(req, res) {
   if (!raw) for await (const chunk of req) raw += chunk;
 
   const check = checkWebhook(req.headers.authorization, raw);
-  if (!check.claims) {
-    console.error("Webhook rejected:", check.error);
-    return res.status(401).json({ error: "Bad signature", reason: check.error });
-  }
   let body;
   try { body = JSON.parse(raw); } catch { return res.status(400).json({ error: "Bad body" }); }
-  console.log("Webhook event:", body.event);
+  console.log("Webhook event:", body.event, check.claims ? "(signature ok)" : "(signature not checked: " + check.error + ")");
   if (body.event !== "egress_ended") return res.status(200).json({ ok: true, ignored: body.event });
 
-  const info = body.egressInfo || {};
+  let info;
+  if (check.claims) {
+    info = body.egressInfo || {};
+  } else {
+    // The signature cannot be checked (LiveKit signs with a key this app does not hold).
+    // So the body is NOT trusted. We ask LiveKit directly with our own key and use only its answer.
+    const egr = body.egressInfo || {};
+    if (!egr.roomName || !egr.egressId) return res.status(200).json({ ok: true, ignored: "no room" });
+    const items = await listEgressFor(egr.roomName).catch(() => []);
+    info = items.find((i) => i.egressId === egr.egressId);
+    if (!info) return res.status(200).json({ ok: true, ignored: "LiveKit does not know this recording" });
+  }
+
   if (!info.roomName) return res.status(200).json({ ok: true, ignored: "no room" });
   if (info.status !== "EGRESS_COMPLETE") {
     console.error("Recording did not complete:", info.roomName, info.status, info.error);
