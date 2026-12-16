@@ -1,5 +1,5 @@
 // Starts the server recording of one live (one MP4 file, written straight to Storage).
-const { egressCall, getUserId, svcGet, svcPatch, recordingPath } = require("../lib/livekit.js");
+const { egressCall, getUserId, svcGet, svcPatch, recordingPath, s3Endpoint } = require("../lib/livekit.js");
 
 module.exports = async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
@@ -29,7 +29,7 @@ module.exports = async function handler(req, res) {
           access_key: (process.env.S3_ACCESS_KEY_ID || "").trim(),
           secret: (process.env.S3_SECRET_ACCESS_KEY || "").trim(),
           region: (process.env.S3_REGION || "").trim(),
-          endpoint: (process.env.S3_ENDPOINT || "").trim(),
+          endpoint: s3Endpoint(),
           bucket: (process.env.S3_BUCKET || "").trim(),
           force_path_style: true,
         },

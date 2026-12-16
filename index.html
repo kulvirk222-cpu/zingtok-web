@@ -3317,7 +3317,7 @@
             ? "Still saving your live video. Please wait a minute and open this tab again."
             : "Recording problem: " + esc(newest.error || newest.state) + "<br>" + esc(recordingHint(newest.error || ""));
           const c = sync.config;
-          const cfg = c ? `<br><span class="text-zinc-400">Settings in use: region ${esc(c.region)}, bucket ${esc(c.bucket)}, endpoint ${c.endpointOk ? "OK" : "WRONG"}, key ID length ${c.accessKeyIdLength} (should be 32), secret length ${c.secretLength} (should be 64).</span>` : "";
+          const cfg = c ? `<br><span class="text-zinc-400">Settings in use: region ${esc(c.region)}, bucket ${esc(c.bucket)}, endpoint ${c.endpointOk ? "OK" : "wrong host " + esc(c.endpointHost) + " (should be okwvnklmvxutpwoatwiu.supabase.co)"}, key ID length ${c.accessKeyIdLength}, secret length ${c.secretLength}${c.secretSameAsKeyId ? " (the secret is the SAME as the key ID: wrong value in the secret field)" : ""}.</span>` : "";
           notice = `<p class="col-span-3 mb-2 rounded-lg bg-zinc-800 p-2 text-xs text-zinc-200">${body}${cfg}</p>`;
         }
       }

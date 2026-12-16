@@ -1,6 +1,6 @@
 // Checks the host's recent lives with LiveKit and saves any finished recording to the Live tab.
 // Runs when the Profile Live tab opens, so a missed webhook still gets saved, and it reports the real failure reason.
-const { getUserId, svcGet, svcList, listEgressFor, finishRecording } = require("../lib/livekit.js");
+const { getUserId, svcGet, svcList, listEgressFor, finishRecording, s3Summary } = require("../lib/livekit.js");
 
 module.exports = async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
@@ -32,15 +32,7 @@ module.exports = async function handler(req, res) {
         results.push({ live: live.id, state: "processing", error: rec.status });
       }
     }
-    // Settings summary for the owner: lengths and public names only. The secret itself is never sent.
-    const endpoint = (process.env.S3_ENDPOINT || "").trim();
-    const config = {
-      region: (process.env.S3_REGION || "").trim() || "(missing)",
-      bucket: (process.env.S3_BUCKET || "").trim() || "(missing)",
-      endpointOk: endpoint === "https://okwvnklmvxutpwoatwiu.supabase.co/storage/v1/s3",
-      accessKeyIdLength: (process.env.S3_ACCESS_KEY_ID || "").trim().length,
-      secretLength: (process.env.S3_SECRET_ACCESS_KEY || "").trim().length,
-    };
+    const config = s3Summary();
     return res.status(200).json({ ok: true, results, config });
   } catch (err) {
     return res.status(500).json({ error: err.message });
