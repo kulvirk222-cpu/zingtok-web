@@ -3268,6 +3268,7 @@
     if (/NoSuchBucket/.test(err)) return "S3_BUCKET must be exactly: videos";
     if (/413|too large|EntityTooLarge/i.test(err)) return "The file is larger than the bucket limit. Check the file size limit of the videos bucket.";
     if (/no recording/i.test(err)) return "LiveKit has no recording for this live. Check that Egress is enabled in LiveKit.";
+    if (/Start signal not received/i.test(err)) return "The live ended before LiveKit started the recorder. Very short lives (under about 30 seconds) cannot be recorded. Test with a live of at least 1 minute.";
     return "";
   }
 

@@ -1,6 +1,6 @@
 // Ends the server recording of a live (the host pressed Save or Delete). Returns quickly;
 // the file is finished by LiveKit and saved to the Live tab by the webhook (api/livekit-webhook.js).
-const { egressCall, getUserId, svcGet, svcPatch } = require("../lib/livekit.js");
+const { egressCall, getUserId, svcGet, svcPatch, listEgressFor } = require("../lib/livekit.js");
 
 module.exports = async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
@@ -17,7 +17,16 @@ module.exports = async function handler(req, res) {
     const live = await svcGet(`live_sessions?id=eq.${encodeURIComponent(sid)}&select=id,host_id,egress_id`);
     if (!live || live.host_id !== uid) return res.status(403).json({ error: "Only the host can end this live" });
 
-    if (live.egress_id) await egressCall("StopEgress", { egress_id: live.egress_id });
+    if (live.egress_id) {
+      // LiveKit needs a few seconds to start the recorder. Wait briefly (at most ~4s) for it to be active before stopping.
+      for (let i = 0; i < 4; i++) {
+        const items = await listEgressFor(sid).catch(() => []);
+        const rec = items.find((x) => x.egressId === live.egress_id);
+        if (!rec || rec.status !== "EGRESS_STARTING") break;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      await egressCall("StopEgress", { egress_id: live.egress_id });
+    }
     await svcPatch(`live_sessions?id=eq.${encodeURIComponent(sid)}`, { ended_at: Date.now(), keep_recording: keep });
     return res.status(200).json({ ok: true, keep });
   } catch (err) {
