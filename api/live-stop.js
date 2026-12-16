@@ -14,7 +14,7 @@ module.exports = async function handler(req, res) {
   try {
     const uid = await getUserId(userToken);
     if (!uid) return res.status(401).json({ error: "Sign in again" });
-    const live = await svcGet(`live_sessions?id=eq.${encodeURIComponent(sid)}&select=id,host_id,egress_id`);
+    const live = await svcGet(`live_sessions?id=eq.${encodeURIComponent(sid)}&select=id,host_id,egress_id,restream_egress_id`);
     if (!live || live.host_id !== uid) return res.status(403).json({ error: "Only the host can end this live" });
 
     if (live.egress_id) {
@@ -27,6 +27,8 @@ module.exports = async function handler(req, res) {
       }
       await egressCall("StopEgress", { egress_id: live.egress_id });
     }
+    // Stop the Restream output too (if it was started). A failure here must not block ending the live.
+    if (live.restream_egress_id) await egressCall("StopEgress", { egress_id: live.restream_egress_id }).catch(() => {});
     await svcPatch(`live_sessions?id=eq.${encodeURIComponent(sid)}`, { ended_at: Date.now(), keep_recording: keep });
     return res.status(200).json({ ok: true, keep });
   } catch (err) {

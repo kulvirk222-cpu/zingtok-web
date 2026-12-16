@@ -2011,6 +2011,8 @@
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) toast("Recording could not start: " + (j.error || r.status));
+      else if (j.restream === "started") toast("Restream: your live is going out to Restream");
+      else if (j.restream === "failed") toast("Restream could not start: " + (j.restream_error || "unknown error"));
     } catch (err) {
       toast("Recording could not start: " + err.message);
     }
