@@ -3280,10 +3280,10 @@
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token || ""}` },
       });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) return [{ state: "error", error: j.error || `server answered ${r.status}` }];
-      return j.results || [];
+      if (!r.ok) return { results: [{ state: "error", error: j.error || `server answered ${r.status}` }], config: null };
+      return { results: j.results || [], config: j.config || null };
     } catch (err) {
-      return [{ state: "error", error: err.message }];
+      return { results: [{ state: "error", error: err.message }], config: null };
     }
   }
 
@@ -3308,10 +3308,18 @@
       $("#pgrid").innerHTML = `<p class="col-span-3 py-8 text-center text-sm text-zinc-500">Loading...</p>`;
       let notice = "";
       if (S.profileOwnerId === S.user.id) {
-        const results = await syncLiveRecordings();
+        const sync = await syncLiveRecordings();
         if (S.profileTab !== tab) return;
-        notice = results.filter((r) => r.state === "failed" || r.state === "error" || r.state === "not-found" || r.state === "processing").map((r) =>
-          `<p class="col-span-3 mb-2 rounded-lg bg-zinc-800 p-2 text-xs text-zinc-200">${r.state === "processing" ? "Still saving your live video. Please wait a minute and open this tab again." : "Recording problem: " + esc(r.error || r.state) + "<br>" + esc(recordingHint(r.error || ""))}</p>`).join("");
+        // Only the newest live is shown, so old failures do not pile up.
+        const newest = sync.results[0];
+        if (newest && newest.state !== "saved" && newest.state !== "deleted") {
+          const body = newest.state === "processing"
+            ? "Still saving your live video. Please wait a minute and open this tab again."
+            : "Recording problem: " + esc(newest.error || newest.state) + "<br>" + esc(recordingHint(newest.error || ""));
+          const c = sync.config;
+          const cfg = c ? `<br><span class="text-zinc-400">Settings in use: region ${esc(c.region)}, bucket ${esc(c.bucket)}, endpoint ${c.endpointOk ? "OK" : "WRONG"}, key ID length ${c.accessKeyIdLength} (should be 32), secret length ${c.secretLength} (should be 64).</span>` : "";
+          notice = `<p class="col-span-3 mb-2 rounded-lg bg-zinc-800 p-2 text-xs text-zinc-200">${body}${cfg}</p>`;
+        }
       }
       const { data: rows, error } = await sb.from("videos").select("*")
         .eq("owner_id", S.profileOwnerId).not("live_session_id", "is", null).order("created_at", { ascending: false }).limit(60);

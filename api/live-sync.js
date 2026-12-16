@@ -12,7 +12,8 @@ module.exports = async function handler(req, res) {
   try {
     const uid = await getUserId(userToken);
     if (!uid) return res.status(401).json({ error: "Sign in again" });
-    const lives = await svcList(`live_sessions?host_id=eq.${encodeURIComponent(uid)}&ended_at=not.is.null&egress_id=not.is.null&select=id,egress_id&order=started_at.desc&limit=3`);
+    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    const lives = await svcList(`live_sessions?host_id=eq.${encodeURIComponent(uid)}&ended_at=not.is.null&egress_id=not.is.null&started_at=gte.${encodeURIComponent(since)}&select=id,egress_id,started_at&order=started_at.desc&limit=3`);
 
     const results = [];
     for (const live of lives) {
@@ -30,7 +31,16 @@ module.exports = async function handler(req, res) {
         results.push({ live: live.id, state: "processing", error: rec.status });
       }
     }
-    return res.status(200).json({ ok: true, results });
+    // Settings summary for the owner: lengths and public names only. The secret itself is never sent.
+    const endpoint = (process.env.S3_ENDPOINT || "").trim();
+    const config = {
+      region: (process.env.S3_REGION || "").trim() || "(missing)",
+      bucket: (process.env.S3_BUCKET || "").trim() || "(missing)",
+      endpointOk: endpoint === "https://okwvnklmvxutpwoatwiu.supabase.co/storage/v1/s3",
+      accessKeyIdLength: (process.env.S3_ACCESS_KEY_ID || "").trim().length,
+      secretLength: (process.env.S3_SECRET_ACCESS_KEY || "").trim().length,
+    };
+    return res.status(200).json({ ok: true, results, config });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
