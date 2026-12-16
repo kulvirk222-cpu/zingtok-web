@@ -3261,6 +3261,22 @@
     </button>`;
   }
 
+  // Asks the server to save any finished live recording of this user. Returns per-live results.
+  async function syncLiveRecordings() {
+    try {
+      const { data } = await sb.auth.getSession();
+      const r = await fetch("/api/live-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token || ""}` },
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) return [{ state: "error", error: j.error || `server answered ${r.status}` }];
+      return j.results || [];
+    } catch (err) {
+      return [{ state: "error", error: err.message }];
+    }
+  }
+
   // Posts = public posts. Reels = videos only. Story = active 24-hour stories. Private = owner only.
   // Saved and Liked are loaded when the tab is opened.
   async function paintProfileGrid() {
@@ -3280,6 +3296,13 @@
     if (tab === "private") { list = data.privates; empty = "Only you can see private posts. Tick Only me when you post."; }
     if (tab === "live") {
       $("#pgrid").innerHTML = `<p class="col-span-3 py-8 text-center text-sm text-zinc-500">Loading...</p>`;
+      let notice = "";
+      if (S.profileOwnerId === S.user.id) {
+        const results = await syncLiveRecordings();
+        if (S.profileTab !== tab) return;
+        notice = results.filter((r) => r.state === "failed" || r.state === "error" || r.state === "not-found" || r.state === "processing").map((r) =>
+          `<p class="col-span-3 mb-2 rounded-lg bg-zinc-800 p-2 text-xs text-zinc-200">${r.state === "processing" ? "Still saving your live video. Please wait a minute and open this tab again." : "Recording problem: " + esc(r.error || r.state)}</p>`).join("");
+      }
       const { data: rows, error } = await sb.from("videos").select("*")
         .eq("owner_id", S.profileOwnerId).not("live_session_id", "is", null).order("created_at", { ascending: false }).limit(60);
       if (S.profileTab !== tab) return;
@@ -3288,13 +3311,13 @@
         return;
       }
       const replays = (rows || []).map((r) => normalize(r, null));
-      $("#pgrid").innerHTML = replays.length
+      $("#pgrid").innerHTML = notice + (replays.length
         ? replays.map((v) => `<button data-replay="${esc(v.id)}" class="relative aspect-[9/16] overflow-hidden rounded bg-zinc-800">
             ${v.thumbUrl ? `<img src="${esc(v.thumbUrl)}" loading="lazy" alt="" class="h-full w-full object-cover" />` : ""}
             <span class="absolute left-1 top-1 rounded bg-zing-pink px-1.5 py-0.5 text-[10px] font-bold">Live Stream Video</span>
             <span class="absolute bottom-1 left-1 rounded bg-black/50 px-1.5 py-0.5 text-[11px] font-bold">👁 ${fmt(v.viewCount)}</span>
           </button>`).join("")
-        : `<p class="col-span-3 px-4 py-8 text-center text-sm text-zinc-500">No live videos yet. When you end a live, it is saved here.</p>`;
+        : `<p class="col-span-3 px-4 py-8 text-center text-sm text-zinc-500">No live videos yet. When you end a live, it is saved here.</p>`);
       S.liveReplays = replays;
       return;
     }
