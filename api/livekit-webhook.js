@@ -1,6 +1,6 @@
 // LiveKit calls this when a recording file is finished (egress_ended).
 // It checks the signature, then saves the video to the host's Profile > Live tab (or deletes it if the host chose Delete).
-const { checkWebhook, finishRecording, listEgressFor } = require("../lib/livekit.js");
+const { checkWebhook, finishRecording, finishFromStorage, listEgressFor } = require("../lib/livekit.js");
 
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).end();
