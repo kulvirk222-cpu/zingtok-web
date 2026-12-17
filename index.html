@@ -2080,18 +2080,13 @@
       const pub = liveRoom && liveRoom.localParticipant ? liveRoom.localParticipant.getTrackPublication(LK.Track.Source.Camera) : null;
       return pub && pub.track ? pub.track.mediaStreamTrack : null;
     };
+    // Zoom is shown on the host's own picture only (smooth CSS scale). The camera itself is reset to its
+    // widest setting once, so the phone's telephoto zoom never makes the face too big.
     const applyZoom = (v) => {
       v = Math.min(z.max, Math.max(z.min, v));
       z.cur = v;
-      let css = v;
-      if (z.native) {
-        const nat = Math.min(z.nMax, Math.max(z.nMin, v));
-        css = v / nat;
-        const mst = camTrack();
-        if (mst) mst.applyConstraints({ advanced: [{ zoom: nat }] }).catch(() => {});
-      }
       const own = grid.querySelector('[data-local="1"] video');
-      if (own) own.style.transform = `scale(${css.toFixed(3)})`;
+      if (own) own.style.transform = `scale(${v.toFixed(3)})`;
     };
     const probe = () => {
       if (z.probed) return;
@@ -2099,10 +2094,8 @@
       if (!mst) return;
       z.probed = true;
       const caps = mst.getCapabilities ? mst.getCapabilities() : {};
-      if (caps.zoom) {
-        z.native = true;
-        z.nMin = caps.zoom.min != null ? caps.zoom.min : 1;
-        z.nMax = Math.min(3, caps.zoom.max != null ? caps.zoom.max : z.nMin);
+      if (caps.zoom && caps.zoom.min != null) {
+        mst.applyConstraints({ advanced: [{ zoom: caps.zoom.min }] }).catch(() => {});
       }
       applyZoom(0.6);
     };
