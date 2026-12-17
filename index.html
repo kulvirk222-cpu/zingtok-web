@@ -1376,7 +1376,8 @@
     const room = new LK.Room({
       adaptiveStream: true,
       dynacast: true,
-      videoCaptureDefaults: { resolution: LK.VideoPresets.h720.resolution },
+      // Portrait camera (720x1280) so the recording is a vertical phone video, not a small landscape box.
+      videoCaptureDefaults: { resolution: { width: 720, height: 1280, frameRate: 30 } },
       publishDefaults: {
         videoSimulcastLayers: [LK.VideoPresets.h360, LK.VideoPresets.h180],
         videoEncoding: { maxBitrate: 1500000, maxFramerate: 30 },
@@ -3338,7 +3339,9 @@
       const replays = (rows || []).map((r) => normalize(r, null));
       $("#pgrid").innerHTML = notice + (replays.length
         ? replays.map((v) => `<button data-replay="${esc(v.id)}" class="relative aspect-[9/16] overflow-hidden rounded bg-zinc-800">
-            ${v.thumbUrl ? `<img src="${esc(v.thumbUrl)}" loading="lazy" alt="" class="h-full w-full object-cover" />` : ""}
+            ${v.thumbUrl
+              ? `<img src="${esc(v.thumbUrl)}" loading="lazy" alt="" class="h-full w-full object-cover" />`
+              : `<video src="${esc(v.videoUrl)}#t=1" muted playsinline preload="metadata" class="pointer-events-none h-full w-full object-cover"></video>`}
             <span class="absolute left-1 top-1 rounded bg-zing-pink px-1.5 py-0.5 text-[10px] font-bold">Live Stream Video</span>
             <span class="absolute bottom-1 left-1 rounded bg-black/50 px-1.5 py-0.5 text-[11px] font-bold">👁 ${fmt(v.viewCount)}</span>
           </button>`).join("")
