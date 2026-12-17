@@ -1641,7 +1641,7 @@
     const grid = $("#lv-grid");
     if (!grid) return;
     const n = liveState.tiles.size;
-    grid.className = "absolute inset-0 grid gap-1 bg-black " + (n <= 1 ? "grid-cols-1" : n === 2 ? "grid-cols-1 grid-rows-2" : "grid-cols-2 grid-rows-2");
+    grid.className = "absolute inset-0 grid gap-1 bg-transparent " + (n <= 1 ? "grid-cols-1 grid-rows-1" : n === 2 ? "grid-cols-1 grid-rows-2" : "grid-cols-2 grid-rows-2");
   }
 
   function addTile(identity, name, track) {
@@ -1651,10 +1651,10 @@
     if (!tile) {
       if (liveState.tiles.size >= 4) return;
       const el = document.createElement("div");
-      el.className = "relative overflow-hidden bg-transparent";
+      el.className = "relative h-full w-full overflow-hidden bg-transparent";
       // Own camera ("You") shows the whole picture (contain); other people's tiles keep their current cover view.
       el.dataset.local = name === "You" ? "1" : "";
-      el.innerHTML = `<video autoplay playsinline muted class="${name === "You" ? "relative z-10 h-full w-full object-contain" : "h-full w-full object-cover"}"></video>
+      el.innerHTML = `<video autoplay playsinline muted class="h-full w-full object-cover"></video>
         <span class="absolute bottom-2 left-2 rounded bg-black/50 px-2 py-0.5 text-xs">${esc(name)}</span>
 `;
       grid.appendChild(el);
@@ -1663,16 +1663,7 @@
     }
     const vids = tile.querySelectorAll("video");
     track.attach(vids[0]);
-    // Own camera: the same picture, blurred and enlarged, fills the space around the whole picture (no bars).
-    if (name === "You") {
-      if (!vids[1]) {
-        const bg = document.createElement("video");
-        bg.autoplay = true; bg.playsInline = true; bg.muted = true;
-        bg.className = "pointer-events-none absolute inset-0 z-0 h-full w-full scale-110 object-cover opacity-90 blur-2xl";
-        tile.appendChild(bg);
-        track.attach(bg);
-      }
-    }
+
     layoutGrid();
   }
 
