@@ -1654,7 +1654,7 @@
       el.className = "relative h-full w-full overflow-hidden bg-transparent";
       // Own camera ("You") shows the whole picture (contain); other people's tiles keep their current cover view.
       el.dataset.local = name === "You" ? "1" : "";
-      el.innerHTML = `<video autoplay playsinline muted class="${name === "You" ? "relative z-10 h-full w-full object-contain" : "h-full w-full object-cover"}"></video>
+      el.innerHTML = `<video autoplay playsinline muted class="relative z-10 h-full w-full object-cover"></video>
         <span class="absolute bottom-2 left-2 rounded bg-black/50 px-2 py-0.5 text-xs">${esc(name)}</span>
 `;
       grid.appendChild(el);
@@ -2095,6 +2095,8 @@
         // Start wide: the phone's widest lens when it has one (below 1x), otherwise normal 1x.
         z.cur = Math.min(z.max, Math.max(z.min, hwMin < 1 ? hwMin : 1));
         mst.applyConstraints({ advanced: [{ zoom: z.cur }] }).catch(() => {});
+      } else {
+        applyZoom(0.75);
       }
     };
     const applyZoom = (v) => {
