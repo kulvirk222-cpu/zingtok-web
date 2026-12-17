@@ -1441,10 +1441,10 @@
     const overlay = document.createElement("section");
     overlay.id = "live";
     // Full window, like Instagram Live: no light side bars around the picture.
-    overlay.className = "fixed inset-0 z-[70] flex flex-col bg-transparent text-white";
+    overlay.className = "fixed inset-0 z-[70] flex flex-col bg-black text-white";
     overlay.innerHTML = `
       <div class="relative flex-1 overflow-hidden">
-        <div id="lv-grid" class="absolute inset-0 grid grid-cols-1 gap-1 bg-transparent"></div>
+        <div id="lv-grid" class="absolute inset-0 grid grid-cols-1 gap-1 bg-black"></div>
         <div class="absolute left-3 right-3 top-3 z-10 flex items-center justify-between gap-2">
           <div class="flex min-w-0 items-center gap-2">
             <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-amber-200 bg-gradient-to-br from-rose-300 via-rose-400 to-amber-200 text-sm font-bold text-white shadow">${esc((S.handle || "?").replace("@", "").charAt(0).toUpperCase())}</span>
@@ -1666,7 +1666,7 @@
     if (name === "You" && !vids[1]) {
       const bg = document.createElement("video");
       bg.autoplay = true; bg.playsInline = true; bg.muted = true;
-      bg.className = "pointer-events-none absolute inset-0 z-0 h-full w-full scale-110 object-cover opacity-90 blur-2xl";
+      bg.className = "pointer-events-none absolute inset-0 z-0 h-full w-full scale-110 object-cover blur-2xl";
       tile.appendChild(bg);
       track.attach(bg);
     }
