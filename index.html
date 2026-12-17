@@ -1446,14 +1446,14 @@
         <div id="lv-grid" class="absolute inset-0 grid grid-cols-1 gap-1 bg-black"></div>
         <div class="absolute left-3 right-3 top-3 z-10 flex items-center justify-between gap-2">
           <div class="flex min-w-0 items-center gap-2">
-            <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-zing-pink to-zing-cyan text-sm font-bold">${esc((S.handle || "?").replace("@", "").charAt(0).toUpperCase())}</span>
-            <span class="min-w-0 truncate text-sm font-bold">${esc(role === "host" ? S.handle : (liveState.title || "Live"))} ⌄</span>
+            <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-amber-200 bg-gradient-to-br from-rose-300 via-rose-400 to-amber-200 text-sm font-bold text-white shadow">${esc((S.handle || "?").replace("@", "").charAt(0).toUpperCase())}</span>
+            <span class="min-w-0 truncate rounded-full bg-amber-50/85 px-2.5 py-0.5 text-sm font-bold text-indigo-950 shadow-sm">${esc(role === "host" ? S.handle : (liveState.title || "Live"))} ⌄</span>
             <span class="shrink-0 rounded bg-zing-pink px-2 py-0.5 text-xs font-bold">LIVE</span>
-            <span id="lv-views" class="shrink-0 rounded bg-black/50 px-2 py-0.5 text-xs">0 watching</span>
+            <span id="lv-views" class="shrink-0 rounded-full border border-amber-200/80 bg-indigo-900/50 px-2.5 py-0.5 text-xs font-semibold text-white backdrop-blur-md">0 watching</span>
           </div>
           <div class="flex shrink-0 items-center gap-2">
-            <span id="lv-time" class="rounded-full bg-black/40 px-3 py-1 text-xs font-bold tabular-nums text-white">0:00</span>
-            <button id="lv-close" class="rounded-full bg-red-600 px-3 py-1 text-sm font-bold" aria-label="${role === "host" ? "End live" : "Leave live"}">${role === "host" ? "⏹" : "Leave"}</button>
+            <span id="lv-time" class="rounded-full border border-amber-200/60 bg-gradient-to-r from-purple-800/70 via-purple-600/50 to-amber-400/40 px-3 py-1 text-xs font-bold tabular-nums text-white shadow-[0_0_12px_rgba(255,255,255,0.55)] backdrop-blur-md">0:00</span>
+            <span class="rounded-xl bg-black/30 p-1 backdrop-blur-sm"><button id="lv-close" class="rounded-lg bg-red-600 px-3 py-1 text-sm font-bold" aria-label="${role === "host" ? "End live" : "Leave live"}">${role === "host" ? "⏹" : "Leave"}</button></span>
           </div>
         </div>
         <div id="lv-extend" class="hidden absolute left-3 right-3 top-24 z-20 flex items-center justify-between rounded-xl bg-white p-3 text-zinc-900">
@@ -1462,12 +1462,12 @@
         </div>
         <div id="lv-invite" class="hidden absolute left-3 right-3 top-14 z-20 rounded-xl bg-white p-3 text-zinc-900"></div>
         <div class="absolute right-2 top-20 z-10 flex flex-col items-center gap-3">
-          ${role === "viewer" ? "" : `<span id="lv-coins" class="rounded-full bg-gradient-to-r from-yellow-400 to-orange-500 px-2 py-0.5 text-xs font-bold text-black shadow">🪙 0</span>
-          <button id="lv-mute" class="h-10 w-10 rounded-full bg-gradient-to-br from-sky-400 to-blue-600 text-lg shadow" aria-label="Mute or unmute">🎤</button>
-          <button id="lv-cam" class="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-violet-500 to-fuchsia-600 text-lg shadow" aria-label="Video on or off">🎥</button>
-          <button id="lv-flip" class="h-10 w-10 rounded-full bg-gradient-to-br from-amber-400 to-orange-500 text-lg shadow" aria-label="Switch camera">🔄</button>`}
-          <button id="lv-fx" class="h-10 w-10 rounded-full bg-gradient-to-br from-pink-500 to-rose-500 text-lg shadow" aria-label="Filters">✨</button>
-          <button id="lv-share" class="h-10 w-10 rounded-full bg-gradient-to-br from-emerald-400 to-teal-500 text-lg shadow" aria-label="Share live link">🔗</button>
+          ${role === "viewer" ? "" : `<span id="lv-coins" class="rounded-full bg-gradient-to-br from-amber-200 via-amber-400 to-yellow-600 px-2 py-0.5 text-xs font-bold text-amber-950 shadow">🪙 0</span>
+          <button id="lv-mute" class="h-10 w-10 rounded-full bg-gradient-to-br from-blue-900 via-sky-700 to-amber-300 text-lg text-white shadow" aria-label="Mute or unmute">🎤</button>
+          <button id="lv-cam" class="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-purple-900 via-violet-600 to-violet-400 text-lg text-white shadow" aria-label="Video on or off">🎥</button>
+          <button id="lv-flip" class="h-10 w-10 rounded-full bg-gradient-to-br from-amber-200 via-amber-400 to-amber-700 text-lg text-white shadow" aria-label="Switch camera">🔄</button>`}
+          <button id="lv-fx" class="h-10 w-10 rounded-full bg-gradient-to-br from-rose-300 via-rose-400 to-orange-300 text-lg shadow" aria-label="Filters">✨</button>
+          <button id="lv-share" class="h-10 w-10 rounded-full bg-gradient-to-br from-cyan-400 via-teal-300 to-indigo-300 text-lg text-white shadow" aria-label="Share live link">🔗</button>
         </div>
         <div id="lv-menu" class="hidden absolute right-16 top-20 z-20 w-56 space-y-2 rounded-xl bg-white p-3 text-sm text-zinc-900 shadow-lg">
           <p class="text-xs font-bold text-zinc-500">Filters</p>
@@ -1481,17 +1481,19 @@
         <button id="lv-jump" class="hidden absolute bottom-20 right-3 z-20 rounded-full bg-zing-pink px-3 py-1 text-xs font-bold text-white shadow">↓ Jump to latest</button>
       </div>
       <div id="lv-bottom" class="zt-meadow relative overflow-hidden pt-1" style="background-image:linear-gradient(rgba(255,255,255,0.10),rgba(255,255,255,0.10)),url('assets/meadow.jpg');background-repeat:no-repeat">
-      <div class="zt-bflies pointer-events-none absolute inset-0"></div>
+      <div class="zt-bflies pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-700"></div>
       <div class="relative z-10 flex justify-between px-3 pb-1">
-        ${["❤️", "😢", "🔥", "👏", "😂", "😍"].map((e) => `<button data-react="${e}" class="rounded-full bg-white/80 px-3 py-1 text-xl shadow">${e}</button>`).join("")}
+        ${["❤️", "😢", "🔥", "🦋", "😂", "😍"].map((e) => e === "🦋"
+          ? `<button data-react="${e}" class="rounded-full border border-amber-300/90 bg-gradient-to-br from-fuchsia-200/80 via-rose-200/80 to-amber-200/80 px-3 py-1 text-xl shadow backdrop-blur-md" aria-label="Butterflies">${e}</button>`
+          : `<button data-react="${e}" class="rounded-full border border-amber-200/80 bg-amber-50/70 px-3 py-1 text-xl shadow backdrop-blur-md">${e}</button>`).join("")}
       </div>
       <div class="relative z-10 flex items-center gap-2 px-3 pb-3 pt-1">
-        ${role === "host" ? `<button id="lv-add" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-sm" aria-label="Add co-host">👤+</button>` : ""}
-        ${role === "viewer" ? `<button id="lv-join" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-sm" aria-label="Ask to join">👤+</button>` : ""}
-        <button id="lv-qa" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Question">❓</button>
-        <button id="lv-gift" class="shrink-0 rounded-full bg-white/15 px-3 py-2 text-lg" aria-label="Send gift">🎁</button>
-        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full px-4 py-2 text-sm placeholder-white/70 outline-none ring-1 ring-white/40 shadow-inner" style="color:#FFFFFF;caret-color:#FFFFFF;background:rgba(0,0,0,0.38);text-shadow:0 1px 2px rgba(0,0,0,0.6)" placeholder="Say something" />
-        <button id="lv-send" class="shrink-0 rounded-full bg-zing-pink px-3 py-2 text-sm font-bold" aria-label="Send comment">➤</button>
+        ${role === "host" ? `<button id="lv-add" class="shrink-0 rounded-full border border-amber-300/80 bg-indigo-700/60 px-3 py-2 text-sm text-white backdrop-blur-md" aria-label="Add co-host">👤+</button>` : ""}
+        ${role === "viewer" ? `<button id="lv-join" class="shrink-0 rounded-full border border-amber-300/80 bg-indigo-700/60 px-3 py-2 text-sm text-white backdrop-blur-md" aria-label="Ask to join">👤+</button>` : ""}
+        <button id="lv-qa" class="shrink-0 rounded-full bg-gradient-to-br from-rose-300 via-rose-400 to-amber-500 px-3 py-2 text-lg text-white shadow" aria-label="Question">❓</button>
+        <button id="lv-gift" class="shrink-0 rounded-full bg-gradient-to-br from-amber-200 via-amber-400 to-rose-300 px-3 py-2 text-lg shadow ring-1 ring-amber-200" aria-label="Send gift">🎁</button>
+        <input id="lv-msg" maxlength="200" enterkeyhint="send" class="min-w-0 flex-1 rounded-full border border-amber-200/70 bg-white/15 px-4 py-2 text-sm font-light placeholder-white/70 outline-none backdrop-blur-md shadow-inner" style="color:#FFFFFF;caret-color:#FFFFFF;background:rgba(0,0,0,0.38);text-shadow:0 1px 2px rgba(0,0,0,0.6)" placeholder="Say something" />
+        <button id="lv-send" class="shrink-0 rounded-full bg-gradient-to-br from-rose-400 to-fuchsia-600 px-3 py-2 text-sm font-bold text-white shadow" aria-label="Send comment">✈</button>
       </div>
       </div>
     `;
@@ -1502,6 +1504,7 @@
 
     overlay.querySelector("#lv-gift").addEventListener("click", openGiftSheet);
     overlay.querySelectorAll("[data-react]").forEach((b) => b.addEventListener("click", () => {
+      if (b.dataset.react === "🦋") return showButterflies(overlay);
       sendData({ t: "react", emoji: b.dataset.react });
       floatHeart(b.dataset.react);
     }));
@@ -2003,6 +2006,19 @@
     ];
     box.innerHTML = items.map((it, i) =>
       `<div class="zt-bfly" style="left:${it.x};top:${it.y};--d:${it.d}s;animation-delay:-${i * 1.4}s"><span>${butterflySvg(it.s, BFLY_BLUES[i % BFLY_BLUES.length], "zb" + i)}</span></div>`).join("");
+  }
+
+  // Butterflies fly for 7 seconds when the Butterfly button is pressed, then the screen is clear again.
+  function showButterflies(overlay) {
+    const layer = overlay.querySelector(".zt-bflies");
+    if (!layer) return;
+    layer.classList.remove("opacity-0");
+    layer.classList.add("opacity-100");
+    clearTimeout(overlay.bflyTimer);
+    overlay.bflyTimer = setTimeout(() => {
+      layer.classList.remove("opacity-100");
+      layer.classList.add("opacity-0");
+    }, 7000);
   }
 
   // While saving or deleting: only a small spinning circle at the top right. No popup.
