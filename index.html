@@ -1100,7 +1100,8 @@
     const mine = v.ownerId === S.user.id;
     const ov = document.createElement("section");
     ov.id = "vplayer";
-    ov.className = "absolute inset-0 z-[75] flex flex-col bg-black text-white";
+    // Full screen on every device: fixed to the whole window, not the narrow phone column (#app is max-w-md).
+    ov.className = "fixed inset-0 z-[75] flex flex-col bg-black text-white";
     ov.innerHTML = `
       <div class="flex items-center justify-between gap-2 p-3">
         <div class="min-w-0"><b class="block truncate">${esc(v.title || "Live Stream Video")}</b>
