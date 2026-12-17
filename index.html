@@ -1440,7 +1440,8 @@
     liveState = { id: sessionId, role, hostId: info.hostId, title: info.title, startedAt: Date.now(), expiresAt: Number(info.expiresAt), timer: null, facing: "user", tiles: new Map(), open: true, retries: 0, replay: null, coins: {} };
     const overlay = document.createElement("section");
     overlay.id = "live";
-    overlay.className = "absolute inset-0 z-[70] flex flex-col bg-black text-white";
+    // Full window, like Instagram Live: no light side bars around the picture.
+    overlay.className = "fixed inset-0 z-[70] flex flex-col bg-black text-white";
     overlay.innerHTML = `
       <div class="relative flex-1 overflow-hidden">
         <div id="lv-grid" class="absolute inset-0 grid grid-cols-1 gap-1 bg-black"></div>
@@ -1480,7 +1481,7 @@
         <div id="lv-chat" class="absolute bottom-20 left-3 z-10 flex max-h-[36%] w-[70%] flex-col gap-1 overflow-y-auto overscroll-contain text-sm" style="scrollbar-width:none"></div>
         <button id="lv-jump" class="hidden absolute bottom-20 right-3 z-20 rounded-full bg-zing-pink px-3 py-1 text-xs font-bold text-white shadow">↓ Jump to latest</button>
       </div>
-      <div id="lv-bottom" class="zt-meadow relative overflow-hidden pt-1" style="background-image:linear-gradient(rgba(255,255,255,0.10),rgba(255,255,255,0.10)),url('assets/meadow.jpg');background-repeat:no-repeat">
+      <div id="lv-bottom" class="relative overflow-hidden pt-1" style="background:linear-gradient(to top,rgba(0,0,0,0.45),rgba(0,0,0,0));">
       <div class="zt-bflies pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-700"></div>
       <div class="relative z-10 flex justify-between px-3 pb-1">
         ${["❤️", "😢", "🔥", "🦋", "😂", "😍"].map((e) => e === "🦋"
@@ -1650,10 +1651,10 @@
     if (!tile) {
       if (liveState.tiles.size >= 4) return;
       const el = document.createElement("div");
-      el.className = "relative overflow-hidden bg-zinc-900";
+      el.className = "relative overflow-hidden bg-black";
       // Own camera ("You") shows the whole picture (contain); other people's tiles keep their current cover view.
       el.dataset.local = name === "You" ? "1" : "";
-      el.innerHTML = `<video autoplay playsinline muted class="h-full w-full ${name === "You" ? "object-contain bg-zinc-900" : "object-cover"}"></video>
+      el.innerHTML = `<video autoplay playsinline muted class="h-full w-full ${name === "You" ? "object-contain bg-black" : "object-cover"}"></video>
         <span class="absolute bottom-2 left-2 rounded bg-black/50 px-2 py-0.5 text-xs">${esc(name)}</span>
 `;
       grid.appendChild(el);
