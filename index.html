@@ -1499,6 +1499,7 @@
     `;
     $("#app").appendChild(overlay);
     buildButterflies(overlay.querySelector(".zt-bflies"));
+    if (role === "host") setupPinchZoom(overlay);
 
     overlay.querySelector("#lv-close").addEventListener("click", () => leaveLive());
 
@@ -2008,17 +2009,101 @@
       `<div class="zt-bfly" style="left:${it.x};top:${it.y};--d:${it.d}s;animation-delay:-${i * 1.4}s"><span>${butterflySvg(it.s, BFLY_BLUES[i % BFLY_BLUES.length], "zb" + i)}</span></div>`).join("");
   }
 
-  // Butterflies fly for 7 seconds when the Butterfly button is pressed, then the screen is clear again.
+  // One click on the Butterfly button releases a burst of golden-rose butterflies. They flap their wings and
+  // rise from the button side; the layer is removed when the animation ends. Only transform and opacity animate.
+  const BURST_COLORS = ["#F6C56B", "#F2A7B8", "#E9B872", "#F7D08A", "#F5B3C6"];
+  function injectBurstStyle() {
+    if (document.getElementById("zt-burst-style")) return;
+    const st = document.createElement("style");
+    st.id = "zt-burst-style";
+    st.textContent = "@keyframes zt-rise{0%{opacity:0;transform:translate(0,0) scale(.6)}12%{opacity:1}50%{transform:translate(calc(var(--dx)*.5 + var(--sway)),calc(var(--rise)*.5)) scale(1)}100%{opacity:0;transform:translate(calc(var(--dx) - var(--sway)),var(--rise)) scale(.9)}}@keyframes zt-flap{0%{transform:scaleX(1)}100%{transform:scaleX(.3)}}";
+    document.head.appendChild(st);
+  }
   function showButterflies(overlay) {
-    const layer = overlay.querySelector(".zt-bflies");
-    if (!layer) return;
-    layer.classList.remove("opacity-0");
-    layer.classList.add("opacity-100");
-    clearTimeout(overlay.bflyTimer);
-    overlay.bflyTimer = setTimeout(() => {
-      layer.classList.remove("opacity-100");
-      layer.classList.add("opacity-0");
-    }, 7000);
+    injectBurstStyle();
+    let layer = overlay.querySelector("#lv-burst");
+    if (!layer) {
+      layer = document.createElement("div");
+      layer.id = "lv-burst";
+      layer.className = "pointer-events-none absolute inset-0 z-[12] overflow-hidden";
+      overlay.appendChild(layer);
+    }
+    if (layer.childElementCount > 60) return;
+    const btn = overlay.querySelector("[data-react=\"🦋\"]");
+    const box = overlay.getBoundingClientRect();
+    const r = btn ? btn.getBoundingClientRect() : box;
+    const x = r.left - box.left + r.width / 2;
+    const y = r.top - box.top;
+    for (let i = 0; i < 10; i++) {
+      const p = document.createElement("div");
+      const size = 22 + Math.random() * 16;
+      const dx = (Math.random() - 0.5) * 120;
+      const rise = 240 + Math.random() * 320;
+      const sway = (Math.random() > 0.5 ? 1 : -1) * (18 + Math.random() * 26);
+      const dur = 2.4 + Math.random() * 1.1;
+      const delay = Math.random() * 0.45;
+      p.style.cssText = `position:absolute;left:${x - size / 2}px;top:${y - 6}px;width:${size}px;opacity:0;will-change:transform,opacity;` +
+        `--dx:${dx.toFixed(1)}px;--sway:${sway.toFixed(1)}px;--rise:-${rise.toFixed(1)}px;animation:zt-rise ${dur.toFixed(2)}s ease-out ${delay.toFixed(2)}s forwards`;
+      const c = BURST_COLORS[i % BURST_COLORS.length];
+      p.innerHTML = `<div style="animation:zt-flap .22s ease-in-out infinite alternate">${butterflySvg(size, c, "zbb" + Math.random().toString(36).slice(2, 8))}</div>`;
+      layer.appendChild(p);
+    }
+    clearTimeout(overlay.burstTimer);
+    overlay.burstTimer = setTimeout(() => layer.remove(), 4600);
+  }
+
+  // Pinch with two fingers to zoom the host's camera. No new icon. The camera starts in normal wide framing.
+  // Where the phone supports camera zoom, the camera itself zooms (viewers and the recording see it).
+  // Otherwise only the host's own preview is zoomed.
+  function setupPinchZoom(overlay) {
+    const grid = overlay.querySelector("#lv-grid");
+    if (!grid || !liveState) return;
+    const z = { cur: 1, min: 1, max: 1, native: false, probed: false, base: 1, dist0: 0, last: 0 };
+    liveState.zoom = z;
+    const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const camTrack = () => {
+      const pub = liveRoom && liveRoom.localParticipant ? liveRoom.localParticipant.getTrackPublication(LK.Track.Source.Camera) : null;
+      return pub && pub.track ? pub.track.mediaStreamTrack : null;
+    };
+    const probe = () => {
+      if (z.probed) return;
+      const mst = camTrack();
+      if (!mst) return;
+      z.probed = true;
+      const caps = mst.getCapabilities ? mst.getCapabilities() : {};
+      if (caps.zoom) {
+        z.native = true;
+        z.min = caps.zoom.min != null ? caps.zoom.min : 1;
+        z.max = caps.zoom.max != null ? caps.zoom.max : z.min;
+        z.cur = z.min;
+        mst.applyConstraints({ advanced: [{ zoom: z.min }] }).catch(() => {});
+      }
+    };
+    const applyZoom = (v) => {
+      v = Math.min(z.max, Math.max(z.min, v));
+      z.cur = v;
+      if (z.native) {
+        const mst = camTrack();
+        if (mst) mst.applyConstraints({ advanced: [{ zoom: v }] }).catch(() => {});
+      } else {
+        grid.querySelectorAll("video").forEach((vid) => { vid.style.transform = `scale(${v.toFixed(3)})`; });
+      }
+    };
+    grid.addEventListener("touchstart", (e) => {
+      if (e.touches.length !== 2) return;
+      probe();
+      z.dist0 = dist(e.touches) || 1;
+      z.base = z.cur;
+    }, { passive: true });
+    grid.addEventListener("touchmove", (e) => {
+      if (e.touches.length !== 2) return;
+      e.preventDefault();
+      const now = Date.now();
+      if (now - z.last < 120) return;
+      z.last = now;
+      applyZoom(z.base * (dist(e.touches) / z.dist0));
+    }, { passive: false });
+    setTimeout(probe, 2500);
   }
 
   // While saving or deleting: only a small spinning circle at the top right. No popup.
