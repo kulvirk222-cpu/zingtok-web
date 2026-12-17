@@ -1654,7 +1654,7 @@
       el.className = "relative h-full w-full overflow-hidden bg-transparent";
       // Own camera ("You") shows the whole picture (contain); other people's tiles keep their current cover view.
       el.dataset.local = name === "You" ? "1" : "";
-      el.innerHTML = `<video autoplay playsinline muted class="relative z-10 h-full w-full object-cover"></video>
+      el.innerHTML = `<video autoplay playsinline muted class="relative z-10 h-full w-full object-contain"></video>
         <span class="absolute bottom-2 left-2 rounded bg-black/50 px-2 py-0.5 text-xs">${esc(name)}</span>
 `;
       grid.appendChild(el);
@@ -2097,7 +2097,7 @@
       if (caps.zoom && caps.zoom.min != null) {
         mst.applyConstraints({ advanced: [{ zoom: caps.zoom.min }] }).catch(() => {});
       }
-      applyZoom(0.6);
+      applyZoom(1);
     };
     grid.addEventListener("touchstart", (e) => {
       if (e.touches.length !== 2) return;
