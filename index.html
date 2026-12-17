@@ -2096,7 +2096,8 @@
         z.cur = Math.min(z.max, Math.max(z.min, hwMin < 1 ? hwMin : 1));
         mst.applyConstraints({ advanced: [{ zoom: z.cur }] }).catch(() => {});
       } else {
-        applyZoom(0.75);
+        // Pull back to 0.6x so the face is not too close and the body shows; the blurred fill keeps the screen full.
+        applyZoom(0.6);
       }
     };
     const applyZoom = (v) => {
