@@ -2058,7 +2058,8 @@
   function setupPinchZoom(overlay) {
     const grid = overlay.querySelector("#lv-grid");
     if (!grid || !liveState) return;
-    const z = { cur: 1, min: 1, max: 1, native: false, probed: false, base: 1, dist0: 0, last: 0 };
+    // Zoom range 0.7x to 3x. Start at 1x (normal wide view), not at the phone's closest telephoto setting.
+    const z = { cur: 1, min: 0.7, max: 3, native: false, probed: false, base: 1, dist0: 0, last: 0 };
     liveState.zoom = z;
     const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
     const camTrack = () => {
@@ -2072,11 +2073,14 @@
       z.probed = true;
       const caps = mst.getCapabilities ? mst.getCapabilities() : {};
       if (caps.zoom) {
+        // The phone's own zoom: never below its widest setting, never above 3x.
         z.native = true;
-        z.min = caps.zoom.min != null ? caps.zoom.min : 1;
-        z.max = caps.zoom.max != null ? caps.zoom.max : z.min;
-        z.cur = z.min;
-        mst.applyConstraints({ advanced: [{ zoom: z.min }] }).catch(() => {});
+        const hwMin = caps.zoom.min != null ? caps.zoom.min : 1;
+        const hwMax = caps.zoom.max != null ? caps.zoom.max : hwMin;
+        z.min = Math.max(0.7, hwMin);
+        z.max = Math.min(3, hwMax);
+        z.cur = Math.min(z.max, Math.max(z.min, 1));
+        mst.applyConstraints({ advanced: [{ zoom: z.cur }] }).catch(() => {});
       }
     };
     const applyZoom = (v) => {
@@ -2086,6 +2090,7 @@
         const mst = camTrack();
         if (mst) mst.applyConstraints({ advanced: [{ zoom: v }] }).catch(() => {});
       } else {
+        // No hardware zoom on this phone: a smooth CSS scale on the host's own preview.
         grid.querySelectorAll("video").forEach((vid) => { vid.style.transform = `scale(${v.toFixed(3)})`; });
       }
     };
