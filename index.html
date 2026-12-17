@@ -1651,7 +1651,9 @@
       if (liveState.tiles.size >= 4) return;
       const el = document.createElement("div");
       el.className = "relative overflow-hidden bg-zinc-900";
-      el.innerHTML = `<video autoplay playsinline muted class="h-full w-full object-cover"></video>
+      // Own camera ("You") shows the whole picture (contain); other people's tiles keep their current cover view.
+      el.dataset.local = name === "You" ? "1" : "";
+      el.innerHTML = `<video autoplay playsinline muted class="h-full w-full ${name === "You" ? "object-contain bg-zinc-900" : "object-cover"}"></video>
         <span class="absolute bottom-2 left-2 rounded bg-black/50 px-2 py-0.5 text-xs">${esc(name)}</span>
 `;
       grid.appendChild(el);
@@ -2059,7 +2061,8 @@
     const grid = overlay.querySelector("#lv-grid");
     if (!grid || !liveState) return;
     // Zoom range 0.7x to 3x. Start at 1x (normal wide view), not at the phone's closest telephoto setting.
-    const z = { cur: 1, min: 0.7, max: 3, native: false, probed: false, base: 1, dist0: 0, last: 0 };
+    const z = { cur: 1, min: 0.85, max: 3, native: false, probed: false, base: 1, dist0: 0, last: 0 };
+    grid.style.touchAction = "none";
     liveState.zoom = z;
     const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
     const camTrack = () => {
@@ -2077,7 +2080,7 @@
         z.native = true;
         const hwMin = caps.zoom.min != null ? caps.zoom.min : 1;
         const hwMax = caps.zoom.max != null ? caps.zoom.max : hwMin;
-        z.min = Math.max(0.7, hwMin);
+        z.min = Math.max(0.85, hwMin);
         z.max = Math.min(3, hwMax);
         z.cur = Math.min(z.max, Math.max(z.min, 1));
         mst.applyConstraints({ advanced: [{ zoom: z.cur }] }).catch(() => {});
@@ -2091,7 +2094,8 @@
         if (mst) mst.applyConstraints({ advanced: [{ zoom: v }] }).catch(() => {});
       } else {
         // No hardware zoom on this phone: a smooth CSS scale on the host's own preview.
-        grid.querySelectorAll("video").forEach((vid) => { vid.style.transform = `scale(${v.toFixed(3)})`; });
+        const own = grid.querySelector('[data-local="1"] video');
+        if (own) own.style.transform = `scale(${v.toFixed(3)})`;
       }
     };
     grid.addEventListener("touchstart", (e) => {
