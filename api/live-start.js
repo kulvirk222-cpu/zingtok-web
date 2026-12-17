@@ -40,7 +40,7 @@ module.exports = async function handler(req, res) {
     const info = await egressCall("StartRoomCompositeEgress", {
       room_name: sid,
       layout: "speaker",
-      options: { preset: "H264_720P_30" },
+      options: { width: 720, height: 1280, framerate: 30 },
       file_outputs: [{
         file_type: "MP4",
         filepath: path,
