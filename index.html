@@ -2071,13 +2071,27 @@
     const grid = overlay.querySelector("#lv-grid");
     if (!grid || !liveState) return;
     // Zoom range 0.7x to 3x. Start at 1x (normal wide view), not at the phone's closest telephoto setting.
-    const z = { cur: 1, min: 0.5, max: 3, native: false, probed: false, base: 1, dist0: 0, last: 0 };
+    // Zoom 0.5x to 3x, starting at 0.6x (wide framing, full screen). Hardware zoom is used from the phone's
+    // widest setting up to 3x; below that, a smooth CSS scale shows the picture smaller on the full screen.
+    const z = { cur: 0.6, min: 0.5, max: 3, native: false, probed: false, nMin: 1, nMax: 3, base: 1, dist0: 0, last: 0 };
     grid.style.touchAction = "none";
-    liveState.zoom = z;
     const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
     const camTrack = () => {
       const pub = liveRoom && liveRoom.localParticipant ? liveRoom.localParticipant.getTrackPublication(LK.Track.Source.Camera) : null;
       return pub && pub.track ? pub.track.mediaStreamTrack : null;
+    };
+    const applyZoom = (v) => {
+      v = Math.min(z.max, Math.max(z.min, v));
+      z.cur = v;
+      let css = v;
+      if (z.native) {
+        const nat = Math.min(z.nMax, Math.max(z.nMin, v));
+        css = v / nat;
+        const mst = camTrack();
+        if (mst) mst.applyConstraints({ advanced: [{ zoom: nat }] }).catch(() => {});
+      }
+      const own = grid.querySelector('[data-local="1"] video');
+      if (own) own.style.transform = `scale(${css.toFixed(3)})`;
     };
     const probe = () => {
       if (z.probed) return;
@@ -2086,31 +2100,11 @@
       z.probed = true;
       const caps = mst.getCapabilities ? mst.getCapabilities() : {};
       if (caps.zoom) {
-        // The phone's own zoom: never below its widest setting, never above 3x.
         z.native = true;
-        const hwMin = caps.zoom.min != null ? caps.zoom.min : 1;
-        const hwMax = caps.zoom.max != null ? caps.zoom.max : hwMin;
-        z.min = Math.max(0.5, hwMin);
-        z.max = Math.min(3, hwMax);
-        // Start wide: the phone's widest lens when it has one (below 1x), otherwise normal 1x.
-        z.cur = Math.min(z.max, Math.max(z.min, hwMin < 1 ? hwMin : 1));
-        mst.applyConstraints({ advanced: [{ zoom: z.cur }] }).catch(() => {});
-      } else {
-        // Pull back to 0.6x so the face is not too close and the body shows; the blurred fill keeps the screen full.
-        applyZoom(0.6);
+        z.nMin = caps.zoom.min != null ? caps.zoom.min : 1;
+        z.nMax = Math.min(3, caps.zoom.max != null ? caps.zoom.max : z.nMin);
       }
-    };
-    const applyZoom = (v) => {
-      v = Math.min(z.max, Math.max(z.min, v));
-      z.cur = v;
-      if (z.native) {
-        const mst = camTrack();
-        if (mst) mst.applyConstraints({ advanced: [{ zoom: v }] }).catch(() => {});
-      } else {
-        // No hardware zoom on this phone: a smooth CSS scale on the host's own preview.
-        const own = grid.querySelector('[data-local="1"] video');
-        if (own) own.style.transform = `scale(${v.toFixed(3)})`;
-      }
+      applyZoom(0.6);
     };
     grid.addEventListener("touchstart", (e) => {
       if (e.touches.length !== 2) return;
