@@ -1105,17 +1105,29 @@
     ov.innerHTML = `
       <div class="flex items-center justify-between gap-2 p-3">
         <div class="min-w-0"><b class="block truncate">${esc(v.title || "Live Stream Video")}</b>
-          <span class="text-xs text-zinc-400">👁 ${fmt(v.viewCount)} views</span></div>
+          <span class="text-xs text-zinc-400">👁 ${fmt(v.viewCount)} views · <span id="vp-dims">loading…</span></span></div>
         <div class="flex shrink-0 gap-2">
+          <button id="vp-fit" class="btn-ghost px-3 py-1 text-sm">Fill screen</button>
           ${mine ? `<button id="vp-del" class="btn-danger px-3 py-1 text-sm">Remove</button>` : ""}
           <button id="vp-close" class="btn-ghost px-3 py-1 text-sm">Close</button>
         </div>
       </div>
       <div class="relative min-h-0 flex-1 bg-black">
-        <video id="vp-video" src="${esc(v.videoUrl)}" controls autoplay playsinline class="absolute inset-0 h-full w-full bg-black object-contain"></video>
+        <video id="vp-video" src="${esc(v.videoUrl)}" controls autoplay playsinline class="absolute inset-0 h-full w-full bg-black object-cover"></video>
       </div>`;
     $("#app").appendChild(ov);
     const vid = ov.querySelector("#vp-video");
+    // Real picture size of the saved file, so it is clear what was recorded.
+    vid.addEventListener("loadedmetadata", () => {
+      const d = ov.querySelector("#vp-dims");
+      if (d) d.textContent = `${vid.videoWidth}×${vid.videoHeight}`;
+    });
+    // Fill the screen (crops the sides of a wide picture) or show the whole picture (black bars).
+    ov.querySelector("#vp-fit").addEventListener("click", (e) => {
+      const fill = vid.classList.toggle("object-cover");
+      vid.classList.toggle("object-contain", !fill);
+      e.currentTarget.textContent = fill ? "Fill screen" : "Whole picture";
+    });
     vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
     vid.addEventListener("error", () => {
       ov.insertAdjacentHTML("beforeend", `<p class="p-4 text-sm text-zinc-300">This video could not be played on this device. Try another browser.</p>`);
