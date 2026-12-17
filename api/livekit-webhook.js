@@ -24,13 +24,17 @@ module.exports = async function handler(req, res) {
     // So the body is NOT trusted. We ask LiveKit directly with our own key and use only its answer.
     const egr = body.egressInfo || {};
     if (!egr.roomName || !egr.egressId) return res.status(200).json({ ok: true, ignored: "no room" });
-    const items = await listEgressFor(egr.roomName).catch(() => []);
+    const items = await listEgressFor(egr.roomName).catch((e) => { console.error("ListEgress failed:", e.message); return []; });
     info = items.find((i) => i.egressId === egr.egressId);
-    if (!info) return res.status(200).json({ ok: true, ignored: "LiveKit does not know this recording" });
+    if (!info) {
+      const r = await finishFromStorage(egr.roomName, egr.egressId).catch((e) => "error: " + e.message);
+      console.log("Recording", egr.roomName, "not listed by LiveKit; storage check ->", r);
+      return res.status(200).json({ ok: true, result: r });
+    }
   }
 
   if (!info.roomName) return res.status(200).json({ ok: true, ignored: "no room" });
-  if (info.status !== "EGRESS_COMPLETE") {
+  if (info.status && info.status !== "EGRESS_COMPLETE") {
     console.error("Recording did not complete:", info.roomName, info.status, info.error);
     return res.status(200).json({ ok: true, status: info.status });
   }

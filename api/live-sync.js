@@ -1,6 +1,6 @@
 // Checks the host's recent lives with LiveKit and saves any finished recording to the Live tab.
 // Runs when the Profile Live tab opens, so a missed webhook still gets saved, and it reports the real failure reason.
-const { getUserId, svcGet, svcList, listEgressFor, finishRecording, s3Summary } = require("../lib/livekit.js");
+const { getUserId, svcGet, svcList, listEgressFor, finishRecording, finishFromStorage, s3Summary } = require("../lib/livekit.js");
 
 module.exports = async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
@@ -22,7 +22,12 @@ module.exports = async function handler(req, res) {
       if (saved) { results.push({ live: live.id, state: "saved" }); continue; }
       const items = await listEgressFor(live.id);
       const rec = items.find((i) => i.egressId === live.egress_id) || items[0];
-      if (!rec) { results.push({ live: live.id, state: "not-found", error: "LiveKit has no recording for this live" }); continue; }
+      if (!rec) {
+        const r = await finishFromStorage(live.id, live.egress_id).catch((e) => "error: " + e.message);
+        if (r === "saved" || r === "duplicate") results.push({ live: live.id, state: "saved" });
+        else results.push({ live: live.id, state: "not-found", error: "LiveKit has no recording for this live (storage check: " + r + ")" });
+        continue;
+      }
       if (rec.status === "EGRESS_COMPLETE") {
         const r = await finishRecording(rec);
         results.push({ live: live.id, state: r === "deleted" ? "deleted" : "saved" });
