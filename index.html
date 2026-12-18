@@ -1263,12 +1263,80 @@
   }
 
   // Turns on camera and microphone for this device. Returns false if the browser or phone blocked them.
+  // Portrait camera layer. The phone camera frame is turned upright on a 720x1280 canvas, and that upright picture
+  // is what the live stream, viewers and the recording receive. Set PORTRAIT_LAYER to false to use the old path.
+  const PORTRAIT_LAYER = true;
+  let portraitState = null;
+
+  function stopPortraitLayer() {
+    if (portraitState) { portraitState.active = false; cancelAnimationFrame(portraitState.frame); }
+    portraitState = null;
+  }
+
+  async function startPortraitLayer() {
+    if (!liveRoom) return;
+    stopPortraitLayer();
+    const rawPub = liveRoom.localParticipant.getTrackPublication(LK.Track.Source.Camera);
+    if (!rawPub || !rawPub.track) return;
+    const rawTrack = rawPub.track;
+    const raw = document.createElement("video");
+    raw.muted = true; raw.playsInline = true; raw.autoplay = true;
+    rawTrack.attach(raw);
+    raw.play().catch(() => {});
+    const canvas = document.createElement("canvas");
+    canvas.width = 720; canvas.height = 1280;
+    const ctx = canvas.getContext("2d");
+    const st = { active: true, frame: 0, raw, rawTrack, canvas, localCanvas: null };
+    portraitState = st;
+    const facingOf = () => {
+      const ms = rawTrack.mediaStreamTrack;
+      return ms && ms.getSettings ? ms.getSettings().facingMode : "user";
+    };
+    const draw = () => {
+      if (!st.active) return;
+      if (!liveRoom) { stopPortraitLayer(); return; }
+      const w = raw.videoWidth, h = raw.videoHeight;
+      if (w && h && raw.readyState >= 2) {
+        ctx.save();
+        ctx.clearRect(0, 0, 720, 1280);
+        if (w > h) {
+          // Sideways (landscape) frame: turn it upright. Front and back cameras turn in opposite directions.
+          const rot = facingOf() === "environment" ? Math.PI / 2 : -Math.PI / 2;
+          ctx.translate(360, 640);
+          ctx.rotate(rot);
+          ctx.drawImage(raw, -640, -360, 1280, 720);
+        } else {
+          ctx.drawImage(raw, 0, 0, 720, 1280);
+        }
+        ctx.restore();
+      }
+      st.frame = requestAnimationFrame(draw);
+    };
+    draw();
+    const canvasTrack = canvas.captureStream(30).getVideoTracks()[0];
+    const localCanvas = new LK.LocalVideoTrack(canvasTrack, undefined, true);
+    st.localCanvas = localCanvas;
+    await liveRoom.localParticipant.publishTrack(localCanvas, {
+      source: LK.Track.Source.Camera,
+      videoEncoding: { maxBitrate: 1200000, maxFramerate: 30 },
+    });
+    // Keep the raw camera alive (stopOnUnpublish = false): the canvas still reads from it.
+    await liveRoom.localParticipant.unpublishTrack(rawTrack, false);
+    // Own preview shows the upright picture too.
+    const tile = liveState && liveState.tiles ? liveState.tiles.get(S.user.id) : null;
+    if (tile) tile.querySelectorAll("video").forEach((v) => {
+      v.srcObject = new MediaStream([canvasTrack]);
+      v.play().catch(() => {});
+    });
+  }
+
   async function tryEnableMedia() {
     if (!liveRoom) return false;
     try {
       await liveRoom.localParticipant.enableCameraAndMicrophone();
       const pub = liveRoom.localParticipant.getTrackPublication(LK.Track.Source.Camera);
       if (pub && pub.track) addTile(S.user.id, "You", pub.track);
+      if (PORTRAIT_LAYER && pub && pub.track) await startPortraitLayer().catch((e) => console.warn("Portrait layer:", e && e.message));
       return true;
     } catch (err) {
       console.warn("Camera or microphone blocked:", err && err.name);
@@ -1537,6 +1605,15 @@
       const pub = liveRoom.localParticipant.getTrackPublication(LK.Track.Source.Camera);
       if (!pub || !pub.track) return toast("Camera is not on");
       liveState.facing = liveState.facing === "user" ? "environment" : "user";
+      if (portraitState) {
+        try {
+          await portraitState.rawTrack.restartTrack({ facingMode: liveState.facing });
+        } catch (err) {
+          liveState.facing = liveState.facing === "user" ? "environment" : "user";
+          toast("This phone or browser cannot switch the camera right now");
+        }
+        return;
+      }
       try {
         await pub.track.restartTrack({ facingMode: liveState.facing });
       } catch (err) {
@@ -1581,7 +1658,12 @@
     overlay.querySelector("#lv-fx")?.addEventListener("click", () => overlay.querySelector("#lv-menu").classList.toggle("hidden"));
     overlay.querySelector("#lv-cam")?.addEventListener("click", async (e) => {
       const on = liveRoom.localParticipant.isCameraEnabled;
-      await liveRoom.localParticipant.setCameraEnabled(!on);
+      if (portraitState && portraitState.localCanvas) {
+        const cp = liveRoom.localParticipant.getTrackPublication(LK.Track.Source.Camera);
+        if (cp) { if (on) await cp.mute(); else await cp.unmute(); }
+      } else {
+        await liveRoom.localParticipant.setCameraEnabled(!on);
+      }
       e.currentTarget.classList.toggle("opacity-50", on);
       e.currentTarget.classList.toggle("ring-2", on);
       e.currentTarget.classList.toggle("ring-white/70", on);
@@ -1654,7 +1736,7 @@
       el.className = "relative h-full w-full overflow-hidden bg-transparent";
       // Own camera ("You") shows the whole picture (contain); other people's tiles keep their current cover view.
       el.dataset.local = name === "You" ? "1" : "";
-      el.innerHTML = `<video autoplay playsinline muted class="relative z-10 h-full w-full object-contain"></video>
+      el.innerHTML = `<video autoplay playsinline muted class="relative z-10 h-full w-full object-cover"></video>
         <span class="absolute bottom-2 left-2 rounded bg-black/50 px-2 py-0.5 text-xs">${esc(name)}</span>
 `;
       grid.appendChild(el);
