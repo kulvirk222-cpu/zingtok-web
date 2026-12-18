@@ -1265,7 +1265,7 @@
   // Turns on camera and microphone for this device. Returns false if the browser or phone blocked them.
   // Portrait camera layer. The phone camera frame is turned upright on a 720x1280 canvas, and that upright picture
   // is what the live stream, viewers and the recording receive. Set PORTRAIT_LAYER to false to use the old path.
-  const PORTRAIT_LAYER = true;
+  const PORTRAIT_LAYER = false; // Off: back to the stable camera path that looked right before. Set true to try the upright layer again.
   let portraitState = null;
 
   function stopPortraitLayer() {
