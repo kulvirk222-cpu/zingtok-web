@@ -1301,7 +1301,8 @@
         ctx.clearRect(0, 0, 720, 1280);
         if (w > h) {
           // Sideways (landscape) frame: turn it upright. Front and back cameras turn in opposite directions.
-          const rot = facingOf() === "environment" ? Math.PI / 2 : -Math.PI / 2;
+          // Rotation direction (test): flipped from the previous version to correct the sideways picture.
+          const rot = facingOf() === "environment" ? -Math.PI / 2 : Math.PI / 2;
           ctx.translate(360, 640);
           ctx.rotate(rot);
           ctx.drawImage(raw, -640, -360, 1280, 720);
