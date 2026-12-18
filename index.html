@@ -2155,7 +2155,7 @@
     // Zoom range 0.7x to 3x. Start at 1x (normal wide view), not at the phone's closest telephoto setting.
     // Zoom 0.5x to 3x, starting at 0.6x (wide framing, full screen). Hardware zoom is used from the phone's
     // widest setting up to 3x; below that, a smooth CSS scale shows the picture smaller on the full screen.
-    const z = { cur: 0.6, min: 0.5, max: 3, native: false, probed: false, nMin: 1, nMax: 3, base: 1, dist0: 0, last: 0 };
+    const z = { cur: 1, min: 1, max: 3, native: false, probed: false, nMin: 1, nMax: 3, base: 1, dist0: 0, last: 0 };
     grid.style.touchAction = "none";
     const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
     const camTrack = () => {
