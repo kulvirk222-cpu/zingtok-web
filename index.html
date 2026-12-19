@@ -1265,7 +1265,7 @@
   // Turns on camera and microphone for this device. Returns false if the browser or phone blocked them.
   // Portrait camera layer. The phone camera frame is turned upright on a 720x1280 canvas, and that upright picture
   // is what the live stream, viewers and the recording receive. Set PORTRAIT_LAYER to false to use the old path.
-  const PORTRAIT_LAYER = false; // Off: back to the stable camera path that looked right before. Set true to try the upright layer again.
+  const PORTRAIT_LAYER = true; // Upright layer with the whole frame at normal distance (blurred fill behind it).
   let portraitState = null;
 
   function stopPortraitLayer() {
@@ -1292,24 +1292,35 @@
       const ms = rawTrack.mediaStreamTrack;
       return ms && ms.getSettings ? ms.getSettings().facingMode : "user";
     };
+    // Small copy of the picture used as a soft blurred fill behind the whole frame (no black or white bars).
+    const bgC = document.createElement("canvas");
+    bgC.width = 90; bgC.height = 160;
+    const bgx = bgC.getContext("2d");
+    // Paints the upright camera picture centred. mode "fit" = whole picture at scale S; "cover" = fills the area.
+    const paintUpright = (c, cw, ch, mode, S) => {
+      const sideways = w > h;
+      const rot = sideways ? (facingOf() === "environment" ? -Math.PI / 2 : Math.PI / 2) : 0;
+      const uw = sideways ? h : w, uh = sideways ? w : h;
+      const k = mode === "cover" ? Math.max(cw / uw, ch / uh) : Math.min(cw / uw, ch / uh) * S;
+      c.save();
+      c.clearRect(0, 0, cw, ch);
+      c.translate(cw / 2, ch / 2);
+      c.rotate(rot);
+      c.drawImage(raw, -(w * k) / 2, -(h * k) / 2, w * k, h * k);
+      c.restore();
+    };
+    const FRAME_SCALE = 0.8; // picture shows the whole frame at 80% of the screen height: face natural, shoulders and half body visible
+    let w = 0, h = 0;
     const draw = () => {
       if (!st.active) return;
       if (!liveRoom) { stopPortraitLayer(); return; }
-      const w = raw.videoWidth, h = raw.videoHeight;
+      w = raw.videoWidth; h = raw.videoHeight;
       if (w && h && raw.readyState >= 2) {
-        ctx.save();
-        ctx.clearRect(0, 0, 720, 1280);
-        if (w > h) {
-          // Sideways (landscape) frame: turn it upright. Front and back cameras turn in opposite directions.
-          // Rotation direction (test): flipped from the previous version to correct the sideways picture.
-          const rot = facingOf() === "environment" ? -Math.PI / 2 : Math.PI / 2;
-          ctx.translate(360, 640);
-          ctx.rotate(rot);
-          ctx.drawImage(raw, -640, -360, 1280, 720);
-        } else {
-          ctx.drawImage(raw, 0, 0, 720, 1280);
-        }
-        ctx.restore();
+        paintUpright(bgx, 90, 160, "cover", 1);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(bgC, 0, 0, 720, 1280);
+        paintUpright(ctx, 720, 1280, "fit", FRAME_SCALE);
       }
       st.frame = requestAnimationFrame(draw);
     };
