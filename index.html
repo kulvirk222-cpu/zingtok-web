@@ -1309,7 +1309,7 @@
       c.drawImage(raw, -(w * k) / 2, -(h * k) / 2, w * k, h * k);
       c.restore();
     };
-    const FRAME_SCALE = 0.8; // picture shows the whole frame at 80% of the screen height: face natural, shoulders and half body visible
+    const FRAME_SCALE = 1; // whole upright frame fills the full screen (no small box, no blurred padding)
     let w = 0, h = 0;
     const draw = () => {
       if (!st.active) return;
