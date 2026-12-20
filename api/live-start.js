@@ -3,18 +3,19 @@ const { egressCall, getUserId, svcGet, svcPatch, recordingPath, s3Endpoint } = r
 
 module.exports = async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
-  if (req.method !== "POST") return res.status(405).json({ error: "Use POST" });
+  if (req.method !== "POST") { console.warn("live-start rejected", 405, "Use POST", "sid=" + String(req.body && req.body.session).slice(0,8)); return res.status(405).json({ error: "Use POST" }); }
   const auth = req.headers.authorization || "";
   const userToken = auth.startsWith("Bearer ") ? auth.slice(7) : "";
   const sid = req.body && req.body.session;
-  if (!userToken || typeof sid !== "string") return res.status(400).json({ error: "Missing sign-in or session" });
+  if (!userToken || typeof sid !== "string") { console.warn("live-start rejected", 400, "Missing sign-in or session", "sid=" + String(req.body && req.body.session).slice(0,8)); return res.status(400).json({ error: "Missing sign-in or session" }); }
 
+  console.log("live-start start", "token=" + (userToken ? "yes" : "no"), "sid=" + sid.slice(0, 8));
   try {
     const uid = await getUserId(userToken);
-    if (!uid) return res.status(401).json({ error: "Sign in again" });
+    if (!uid) { console.warn("live-start rejected", 401, "Sign in again", "sid=" + String(req.body && req.body.session).slice(0,8)); return res.status(401).json({ error: "Sign in again" }); }
     const live = await svcGet(`live_sessions?id=eq.${encodeURIComponent(sid)}&select=id,host_id,ended_at,egress_id,restream_egress_id`);
-    if (!live || live.host_id !== uid) return res.status(403).json({ error: "Only the host can record this live" });
-    if (live.ended_at) return res.status(410).json({ error: "This live has ended" });
+    if (!live || live.host_id !== uid) { console.warn("live-start rejected", 403, "Only the host can record this live", "sid=" + String(req.body && req.body.session).slice(0,8)); return res.status(403).json({ error: "Only the host can record this live" }); }
+    if (live.ended_at) { console.warn("live-start rejected", 410, "This live has ended", "sid=" + String(req.body && req.body.session).slice(0,8)); return res.status(410).json({ error: "This live has ended" }); }
     if (live.egress_id) return res.status(200).json({ ok: true, egress_id: live.egress_id, already: true });
 
     // Restream (optional): a separate LiveKit output that pushes the live to Restream over RTMP.
@@ -54,6 +55,7 @@ module.exports = async function handler(req, res) {
         },
       }],
     });
+    console.log("live-start egress started", info.egress_id);
     await svcPatch(`live_sessions?id=eq.${encodeURIComponent(sid)}`, {
       egress_id: info.egress_id,
       keep_recording: true,
@@ -66,6 +68,6 @@ module.exports = async function handler(req, res) {
       restream_error: restreamError,
     });
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    { console.warn("live-start rejected", 500, err.message, "sid=" + String(req.body && req.body.session).slice(0,8)); return res.status(500).json({ error: err.message }); }
   }
 };
