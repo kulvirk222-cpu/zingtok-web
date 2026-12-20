@@ -1288,10 +1288,9 @@
     const ctx = canvas.getContext("2d");
     const st = { active: true, frame: 0, raw, rawTrack, canvas, localCanvas: null };
     portraitState = st;
-    const facingOf = () => {
-      const ms = rawTrack.mediaStreamTrack;
-      return ms && ms.getSettings ? ms.getSettings().facingMode : "user";
-    };
+    // Direction comes from the app's own flip state (set by the flip button), not from the browser's settings,
+    // which some phones report wrongly after a flip.
+    const facingOf = () => (liveState && liveState.facing) || "user";
     // Small copy of the picture used as a soft blurred fill behind the whole frame (no black or white bars).
     const bgC = document.createElement("canvas");
     bgC.width = 90; bgC.height = 160;
