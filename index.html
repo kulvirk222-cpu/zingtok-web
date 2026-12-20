@@ -1282,8 +1282,6 @@
     // The first picture after go-live can come out sideways and zoomed. Flipping back and forth (back, then front)
     // always fixes it, so do that once automatically at the start, then stay on the front camera.
     try {
-      await rawTrack.restartTrack({ facingMode: "environment" });
-      await new Promise((r) => setTimeout(r, 700));
       await rawTrack.restartTrack({ facingMode: "user" });
       await new Promise((r) => setTimeout(r, 700));
       liveState.facing = "user";
@@ -2235,12 +2233,21 @@
   // Asks the server to start recording this live (one MP4 file, written straight to Storage).
   async function startServerRecording(sid) {
     try {
-      const { data } = await sb.auth.getSession();
-      const r = await fetch("/api/live-start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token || ""}` },
-        body: JSON.stringify({ session: sid }),
-      });
+      const postStart = async () => {
+        const { data } = await sb.auth.getSession();
+        return fetch("/api/live-start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token || ""}` },
+          body: JSON.stringify({ session: sid }),
+        });
+      };
+      // Refresh the sign-in first, so an old or missing token cannot stop the recording from starting.
+      await sb.auth.refreshSession().catch(() => {});
+      let r = await postStart();
+      if (r.status === 401) {
+        await sb.auth.refreshSession().catch(() => {});
+        r = await postStart();
+      }
       const j = await r.json().catch(() => ({}));
       if (!r.ok) toast("Recording could not start: " + (j.error || r.status));
       else if (j.restream === "started") toast("Restream: your live is going out to Restream");
