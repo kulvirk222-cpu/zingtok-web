@@ -1279,6 +1279,17 @@
     const rawPub = liveRoom.localParticipant.getTrackPublication(LK.Track.Source.Camera);
     if (!rawPub || !rawPub.track) return;
     const rawTrack = rawPub.track;
+    // The first picture after go-live can come out sideways and zoomed. Flipping back and forth (back, then front)
+    // always fixes it, so do that once automatically at the start, then stay on the front camera.
+    try {
+      await rawTrack.restartTrack({ facingMode: "environment" });
+      await new Promise((r) => setTimeout(r, 700));
+      await rawTrack.restartTrack({ facingMode: "user" });
+      await new Promise((r) => setTimeout(r, 700));
+      liveState.facing = "user";
+    } catch (e) {
+      console.warn("Camera warm-up:", e && e.message);
+    }
     const raw = document.createElement("video");
     raw.muted = true; raw.playsInline = true; raw.autoplay = true;
     rawTrack.attach(raw);
