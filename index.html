@@ -1298,7 +1298,7 @@
     // Paints the upright camera picture centred. mode "fit" = whole picture at scale S; "cover" = fills the area.
     const paintUpright = (c, cw, ch, mode, S) => {
       const sideways = w > h;
-      const rot = sideways ? (facingOf() === "environment" ? -Math.PI / 2 : Math.PI / 2) : 0;
+      const rot = sideways ? Math.PI / 2 : 0; // same turn for front and back (front was upright on this phone)
       const uw = sideways ? h : w, uh = sideways ? w : h;
       const k = mode === "cover" ? Math.max(cw / uw, ch / uh) : Math.min(cw / uw, ch / uh) * S;
       c.save();
