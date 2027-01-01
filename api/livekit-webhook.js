@@ -1,6 +1,6 @@
 // LiveKit calls this when a recording file is finished (egress_ended).
 // It checks the signature, then saves the video to the host's Profile > Live tab (or deletes it if the host chose Delete).
-const { checkWebhook, finishRecording, finishFromStorage, listEgressFor } = require("../lib/livekit.js");
+const { checkWebhook, finishRecording, finishFromStorage, listEgressFor, egressIdOf, roomNameOf } = require("../lib/livekit.js");
 
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).end();
@@ -18,33 +18,36 @@ module.exports = async function handler(req, res) {
 
   let info;
   if (check.claims) {
-    info = body.egressInfo || {};
+    info = body.egressInfo || body.egress_info || {};
   } else {
-    // The signature cannot be checked (LiveKit signs with a key this app does not hold).
-    // So the body is NOT trusted. We ask LiveKit directly with our own key and use only its answer.
-    const egr = body.egressInfo || {};
-    if (!egr.roomName || !egr.egressId) return res.status(200).json({ ok: true, ignored: "no room" });
-    const items = await listEgressFor(egr.roomName).catch((e) => { console.error("ListEgress failed:", e.message); return []; });
-    info = items.find((i) => i.egressId === egr.egressId);
+    // The signature cannot be checked. Do NOT trust the body directly:
+    // ask LiveKit directly with our own key and use only its answer.
+    const egr = body.egressInfo || body.egress_info || {};
+    const egrRoom = roomNameOf(egr);
+    const egrId = egressIdOf(egr);
+    if (!egrRoom || !egrId) return res.status(200).json({ ok: true, ignored: "no room" });
+    const items = await listEgressFor(egrRoom).catch((e) => { console.error("ListEgress failed:", e.message); return []; });
+    info = items.find((i) => egressIdOf(i) === egrId);
     if (!info) {
-      const r = await finishFromStorage(egr.roomName, egr.egressId).catch((e) => "error: " + e.message);
-      console.log("Recording", egr.roomName, "not listed by LiveKit; storage check ->", r);
+      const r = await finishFromStorage(egrRoom, egrId).catch((e) => "error: " + e.message);
+      console.log("Recording", egrRoom, "not listed by LiveKit; storage check ->", r);
       return res.status(200).json({ ok: true, result: r });
     }
   }
 
-  if (!info.roomName) return res.status(200).json({ ok: true, ignored: "no room" });
+  const infoRoom = roomNameOf(info);
+  if (!infoRoom) return res.status(200).json({ ok: true, ignored: "no room" });
   if (info.status && info.status !== "EGRESS_COMPLETE") {
-    console.error("Recording did not complete:", info.roomName, info.status, info.error);
+    console.error("Recording did not complete:", infoRoom, info.status, info.error);
     return res.status(200).json({ ok: true, status: info.status });
   }
   try {
     const result = await finishRecording(info);
-    console.log("Recording", info.roomName, "->", result);
+    console.log("Recording", infoRoom, "->", result);
     return res.status(200).json({ ok: true, result });
   } catch (err) {
     console.error("Saving the live video failed:", err.message);
-    return res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: "Could not save live video" });
   }
 };
 

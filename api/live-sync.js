@@ -1,6 +1,9 @@
-// Checks the host's recent lives with LiveKit and saves any finished recording to the Live tab.
-// Runs when the Profile Live tab opens, so a missed webhook still gets saved, and it reports the real failure reason.
-const { getUserId, svcGet, svcList, listEgressFor, finishRecording, finishFromStorage, s3Summary } = require("../lib/livekit.js");
+// Checks the host's recent lives with LiveKit and saves any finished server recording to the Live tab.
+// Only exposes S3 configuration summary to requests carrying ADMIN_CHECK_TOKEN.
+const {
+  getUserId, svcGet, svcList, listEgressFor, egressIdOf,
+  finishRecording, finishFromStorage, s3Summary, isAdminCheckRequest, isServerEgressEnabled,
+} = require("../lib/livekit.js");
 
 module.exports = async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
@@ -12,6 +15,8 @@ module.exports = async function handler(req, res) {
   try {
     const uid = await getUserId(userToken);
     if (!uid) return res.status(401).json({ error: "Sign in again" });
+    const mode = isServerEgressEnabled() ? "server" : "client";
+
     // started_at is stored as milliseconds since 1970 (a number), so the window is a number too.
     const since = Date.now() - 24 * 3600 * 1000;
     const lives = await svcList(`live_sessions?host_id=eq.${encodeURIComponent(uid)}&ended_at=not.is.null&egress_id=not.is.null&started_at=gte.${encodeURIComponent(since)}&select=id,egress_id,started_at&order=started_at.desc&limit=3`);
@@ -20,12 +25,12 @@ module.exports = async function handler(req, res) {
     for (const live of lives) {
       const saved = await svcGet(`videos?live_session_id=eq.${encodeURIComponent(live.id)}&select=id`);
       if (saved) { results.push({ live: live.id, state: "saved" }); continue; }
-      const items = await listEgressFor(live.id);
-      const rec = items.find((i) => i.egressId === live.egress_id) || items[0];
+      const items = await listEgressFor(live.id).catch(() => []);
+      const rec = items.find((i) => egressIdOf(i) === live.egress_id) || items[0];
       if (!rec) {
         const r = await finishFromStorage(live.id, live.egress_id).catch((e) => "error: " + e.message);
         if (r === "saved" || r === "duplicate") results.push({ live: live.id, state: "saved" });
-        else results.push({ live: live.id, state: "not-found", error: "LiveKit has no recording for this live (storage check: " + r + ")" });
+        else results.push({ live: live.id, state: "not-found", error: "Recording not available yet" });
         continue;
       }
       if (rec.status === "EGRESS_COMPLETE") {
@@ -37,9 +42,11 @@ module.exports = async function handler(req, res) {
         results.push({ live: live.id, state: "processing", error: rec.status });
       }
     }
-    const config = s3Summary();
-    return res.status(200).json({ ok: true, results, config });
+    const payload = { ok: true, mode, results };
+    if (isAdminCheckRequest(req)) payload.config = s3Summary();
+    return res.status(200).json(payload);
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    console.warn("live-sync failed:", err.message);
+    return res.status(500).json({ error: "Could not check recordings" });
   }
 };

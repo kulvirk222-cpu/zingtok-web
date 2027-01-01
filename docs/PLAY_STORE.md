@@ -1,5 +1,24 @@
 # Building and publishing ZingTok on Google Play
 
+## 0. No Computer? Mobile-only path (Recommended for Owner)
+
+If you only have an Android phone (no laptop/PC), you do **not** need Android Studio:
+
+1. Deploy `zingtok-web` on Vercel (automatic when pushed to GitHub `main`).
+2. Fill in your email/name placeholders in `privacy.html` and `delete-account.html` directly on GitHub mobile web, then commit.
+3. Open **https://www.pwabuilder.com** in your phone browser and enter your live Vercel URL (`https://zingtok-web-app2-f0ab.vercel.app`).
+4. PWABuilder verifies `manifest.json`, `assets/icon.png` (1024×1024), and `sw.js`, then generates a **Play Store `.aab` package** (TWA) directly in the browser!
+5. Save the generated signing key safely (Google Drive / private backup — never share it).
+6. In **Google Play Console** (mobile browser, desktop mode):
+   - Upload the `.aab` to **Internal testing** first.
+   - Privacy Policy URL: `https://YOUR_VERCEL_URL/privacy.html`
+   - Account Deletion URL: `https://YOUR_VERCEL_URL/delete-account.html`
+   - Note: For paid upgrades inside the Android app, connect **Google Play Billing** before charging real money.
+
+---
+
+## Computer / Android Studio path (optional)
+
 You need: Node.js 20+, JDK 17, Android Studio (latest stable), and a Google Play Console developer account.
 
 ## 1. Set up Supabase first

@@ -1,9 +1,7 @@
 // Issues a LiveKit access token for one user in one live session.
 // Runs on Vercel as a serverless function. The API secret is read from the environment only.
 const crypto = require("crypto");
-
-const SUPABASE_URL = "https://okwvnklmvxutpwoatwiu.supabase.co";
-const SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9rd3Zua2xtdnh1dHB3b2F0d2l1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4MTMzMDQsImV4cCI6MjExMjM4OTMwNH0.XyeQ9Yg8EfxdbRolC-ifIVN2U3sIMwid9Chg9x-h4GQ";
+const { SUPABASE_URL, SUPABASE_ANON } = require("../lib/livekit.js");
 
 const b64url = (buf) => Buffer.from(buf).toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
 

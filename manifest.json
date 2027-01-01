@@ -1,0 +1,18 @@
+{
+  "name": "ZingTok",
+  "short_name": "ZingTok",
+  "description": "Short videos, stories, and live streaming.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fdf2f8",
+  "theme_color": "#FE2C55",
+  "icons": [
+    {
+      "src": "/assets/icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

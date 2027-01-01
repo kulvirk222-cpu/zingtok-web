@@ -3,7 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#000000" />
+  <meta name="theme-color" content="#FE2C55" />
+  <meta name="description" content="ZingTok — short videos, stories, and live streaming." />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" href="/assets/icon.png" />
+  <link rel="apple-touch-icon" href="/assets/icon.png" />
   <title>ZingTok</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
@@ -102,9 +106,9 @@
     anonKey: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9rd3Zua2xtdnh1dHB3b2F0d2l1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY4MTMzMDQsImV4cCI6MjExMjM4OTMwNH0.XyeQ9Yg8EfxdbRolC-ifIVN2U3sIMwid9Chg9x-h4GQ",
   };
   const BUCKET = "videos";
-  const MAX_BYTES = 60 * 1024 * 1024;
+  const MAX_BYTES = 25 * 1024 * 1024;
   const MAX_SECONDS = 60;
-  const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+  const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
   const VIDEO_TYPES = ["video/mp4", "video/webm", "video/quicktime"];
 
   const sb = createClient(SUPABASE.url, SUPABASE.anonKey, {
@@ -192,6 +196,7 @@
       likeCount: Number(stats?.like_count ?? 0),
       commentCount: Number(stats?.comment_count ?? 0),
       viewCount: Number(row.view_count ?? 0),
+      durationSeconds: Number(row.duration_seconds ?? 0),
       createdAt: row.created_at,
     };
   }
@@ -1037,7 +1042,7 @@
   // ============================ LIVE (step D) ============================
   // LiveKit carries the video. Chat, hearts and gifts travel on the same room as data messages.
   // Points live in the database: gifts and time extensions are single atomic calls.
-  const LIVE_FREE_MIN = 30;
+  const LIVE_FREE_MIN = 60;
   const GIFTS = [["Rose", 1, "🌹"], ["Star", 5, "⭐"], ["Crown", 20, "👑"]];
   let LK = null;        // livekit-client, loaded on first use
   let liveRoom = null;  // the connected room
@@ -1079,7 +1084,7 @@
       <div class="flex flex-col gap-3 p-4">
         <div class="flex items-center justify-between"><b class="text-lg">Go live</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
         <textarea id="gl-title" rows="3" maxlength="100" class="input resize-y" placeholder="Title, description and #hashtags"></textarea>
-        <p class="text-sm text-zinc-400">Your first ${LIVE_FREE_MIN} minutes are free. After that, add time with points (10 points for every 30 minutes).</p>
+        <p class="text-sm text-zinc-400">Your first ${LIVE_FREE_MIN} minutes (1 hour) are free. Beyond 1 hour, continue with points or an extended live pass (10 points per 30 minutes).</p>
         <p id="gl-msg" class="min-h-5 text-sm text-zinc-400"></p>
         <button id="gl-start" class="btn-primary">Start live</button>
         <a href="https://studio.restream.io/ecc-qxyx-onj" target="_blank" rel="noopener" class="btn-ghost block text-center">Go live on Restream Studio</a>
@@ -1094,10 +1099,22 @@
     });
   }
 
-  // Plays one saved live video full screen. It starts by itself; the owner can remove it.
+  function replayPartNumber(v) {
+    const m = String(v.title || "").match(/·\s*Part\s+(\d+)\s*$/i);
+    return m ? Number(m[1]) : 1;
+  }
+
+  // Plays one saved live video full screen. When a long live is stored in parts,
+  // it automatically plays the next part so viewers watch the full live seamlessly.
   function openVideoPlayer(v) {
     document.getElementById("vplayer")?.remove();
     const mine = v.ownerId === S.user.id;
+    const parts = v.liveId
+      ? (S.liveReplays || []).filter((x) => x.liveId === v.liveId).sort((a, b) => replayPartNumber(a) - replayPartNumber(b) || String(a.createdAt || "").localeCompare(String(b.createdAt || "")))
+      : [v];
+    const partIdx = Math.max(0, parts.findIndex((x) => x.id === v.id));
+    const nextPart = parts[partIdx + 1] || null;
+    const partBadge = parts.length > 1 ? ` · Part ${partIdx + 1}/${parts.length}` : "";
     const ov = document.createElement("section");
     ov.id = "vplayer";
     // Full screen on every device: fixed to the whole window, not the narrow phone column (#app is max-w-md).
@@ -1105,8 +1122,9 @@
     ov.innerHTML = `
       <div class="flex items-center justify-between gap-2 p-3">
         <div class="min-w-0"><b class="block truncate">${esc(v.title || "Live Stream Video")}</b>
-          <span class="text-xs text-zinc-400">👁 ${fmt(v.viewCount)} views · <span id="vp-dims">loading…</span></span></div>
+          <span class="text-xs text-zinc-400">👁 ${fmt(v.viewCount)} views${partBadge} · <span id="vp-dims">loading…</span></span></div>
         <div class="flex shrink-0 gap-2">
+          ${nextPart ? `<button id="vp-next" class="btn-primary px-3 py-1 text-sm">Next part</button>` : ""}
           <button id="vp-fit" class="btn-ghost px-3 py-1 text-sm">Fill screen</button>
           ${mine ? `<button id="vp-del" class="btn-danger px-3 py-1 text-sm">Remove</button>` : ""}
           <button id="vp-close" class="btn-ghost px-3 py-1 text-sm">Close</button>
@@ -1128,6 +1146,10 @@
       vid.classList.toggle("object-contain", !fill);
       e.currentTarget.textContent = fill ? "Fill screen" : "Whole picture";
     });
+    if (nextPart) {
+      ov.querySelector("#vp-next")?.addEventListener("click", () => openVideoPlayer(nextPart));
+      vid.addEventListener("ended", () => openVideoPlayer(nextPart));
+    }
     vid.play().catch(() => { vid.muted = true; vid.play().catch(() => {}); });
     vid.addEventListener("error", () => {
       ov.insertAdjacentHTML("beforeend", `<p class="p-4 text-sm text-zinc-300">This video could not be played on this device. Try another browser.</p>`);
@@ -1146,10 +1168,14 @@
     });
   }
 
-  // Live recording in parts. Each part is about 10 minutes, so each file stays under the storage size
-  // limit. A long live (1 to 12 hours) is saved as several parts, each one a video in the Live tab.
-  const REPLAY_PART_MS = 10 * 60000;
-  const REPLAY_MAX_MS = 12 * 3600000;
+  // Live recording in parts (free client-side mode). Each part is up to 6 minutes at ~3.5 MB/min
+  // (~21 MB max), keeping every file safely under the 25 MB bucket cap.
+  // Free users get 1 full hour (60 min). When a user extends their live past 1 hour with points/pass,
+  // rp.maxMs expands dynamically up to 12 hours so the FULL live replay is saved without getting cut off.
+  const REPLAY_PART_MS = 6 * 60000;
+  const REPLAY_MAX_PARTS = 120; // up to 12 hours max when extended
+  const REPLAY_FREE_MS = LIVE_FREE_MIN * 60000;
+  const REPLAY_HARD_MAX_MS = 12 * 3600000;
   function replayMime() {
     return ["video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp8,opus", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
   }
@@ -1159,10 +1185,17 @@
       const micPub = room.localParticipant.getTrackPublication(LK.Track.Source.Microphone);
       const tracks = [camPub && camPub.track && camPub.track.mediaStreamTrack, micPub && micPub.track && micPub.track.mediaStreamTrack].filter(Boolean);
       if (!tracks.length || typeof MediaRecorder === "undefined") return null;
-      const rp = { sid, uid, title, tracks, part: 1, startedAt: Date.now(), running: true, discard: false, timer: null, rec: null, uploads: [], resolveFinished: null };
+      const startedAt = Date.now();
+      const maxMs = liveState && liveState.expiresAt
+        ? Math.min(REPLAY_HARD_MAX_MS, Math.max(REPLAY_FREE_MS, liveState.expiresAt - startedAt + 120000))
+        : REPLAY_FREE_MS;
+      const rp = {
+        sid, uid, title, tracks, part: 1, startedAt, maxMs,
+        thumbUrl: null, running: true, discard: false, timer: null, rec: null, uploads: [], resolveFinished: null,
+      };
       rp.finished = new Promise((res) => { rp.resolveFinished = res; });
       recordReplayPart(rp);
-      toast(`Recording started (${tracks.length} tracks, ${tracks.map((t) => t.readyState).join("/")})`);
+      toast("Saving full live replay to your Profile");
       return rp;
     } catch (err) {
       toast("Recording could not start on this phone: " + (err && err.message ? err.message : "unknown error"));
@@ -1171,7 +1204,8 @@
   }
   function recordReplayPart(rp) {
     const type = replayMime();
-    const opts = { videoBitsPerSecond: 450000, audioBitsPerSecond: 96000 };
+    // ~464 kbps total (~3.5 MB/min) -> 6 min part ≈ 21 MB, safely under the 25 MB storage limit.
+    const opts = { videoBitsPerSecond: 400000, audioBitsPerSecond: 64000 };
     if (type) opts.mimeType = type;
     let rec;
     try {
@@ -1179,16 +1213,18 @@
     } catch {
       rec = new MediaRecorder(new MediaStream(rp.tracks));
     }
+    const partStartedAt = Date.now();
     const chunks = [];
     rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
     rec.onstop = () => {
       clearTimeout(rp.timer);
-      if (!rp.discard && !chunks.length) toast(`Live part ${rp.part}: the recorder produced no video data`);
+      const partDurationSec = Math.max(1, Math.round((Date.now() - partStartedAt) / 1000));
       if (!rp.discard && chunks.length) {
         const mime = (rec.mimeType || type || "video/webm").split(";")[0];
-        rp.uploads.push(uploadReplayPart(rp, new Blob(chunks, { type: mime }), mime, rp.part));
+        rp.uploads.push(uploadReplayPart(rp, new Blob(chunks, { type: mime }), mime, rp.part, partDurationSec));
       }
-      if (rp.running && !rp.discard && Date.now() - rp.startedAt < REPLAY_MAX_MS) {
+      const allowedMs = Math.min(REPLAY_HARD_MAX_MS, rp.maxMs || REPLAY_FREE_MS);
+      if (rp.running && !rp.discard && rp.part < REPLAY_MAX_PARTS && Date.now() - rp.startedAt < allowedMs) {
         rp.part += 1;
         recordReplayPart(rp);
       } else {
@@ -1208,32 +1244,30 @@
     if (rp.rec && rp.rec.state !== "inactive") rp.rec.stop();
     else if (rp.resolveFinished) rp.resolveFinished();
   }
-  // Uploads one part and adds it to the Live tab. Retries three times if the network drops.
   // Waits at most `ms` for a promise, then gives up (returns null). Stops a slow step from blocking the save.
   function withTimeout(promise, ms) {
     return Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(null), ms))]);
   }
 
-  // Uploads one part, then adds it to the Live tab. The video goes first; the thumbnail is optional.
+  // Uploads one part, then adds it to the Live tab. The video goes first; the thumbnail is shared across all parts.
   // Retries three times if the network drops.
-  async function uploadReplayPart(rp, blob, mime, part) {
+  async function uploadReplayPart(rp, blob, mime, part, durationSec = 0) {
     if (blob.size < 20000) { toast(`Live part ${part} is too small to save (${blob.size} bytes)`); return; }
-    toast(`Uploading live part ${part} (${Math.round(blob.size / 1048576)} MB)…`);
+    toast(`Saving live replay part ${part} (${Math.max(1, Math.round(blob.size / 1048576))} MB)…`);
     const ext = mime.includes("mp4") ? "mp4" : "webm";
     const file = new File([blob], `live-p${part}.${ext}`, { type: mime });
     const path = `${rp.uid}/live-${rp.sid}-p${part}.${ext}`;
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         await uploadFile(path, file, null);
-        let thumbUrl = null;
-        if (part === 1) {
+        if (part === 1 && !rp.thumbUrl) {
           const thumb = await withTimeout(makeThumbnail(file).catch(() => null), 4000);
           if (thumb) {
             try {
               const tp = `${rp.uid}/live-${rp.sid}-thumb.jpg`;
               await uploadFile(tp, thumb, null);
-              thumbUrl = publicUrl(tp);
-            } catch { thumbUrl = null; }
+              rp.thumbUrl = publicUrl(tp);
+            } catch { rp.thumbUrl = null; }
           }
         }
         const { error } = await sb.from("videos").insert({
@@ -1246,14 +1280,16 @@
           tone: 0,
           media_type: "video",
           src: publicUrl(path),
-          thumbnail_url: thumbUrl,
+          thumbnail_url: rp.thumbUrl || null,
           hashtags: [],
           subscribers_only: false,
           is_private: false,
           live_session_id: rp.sid,
+          duration_seconds: durationSec,
+          file_size: file.size,
         });
         if (error) throw error;
-        toast(`Live part ${part} saved to your Live tab`);
+        toast(`Live replay part ${part} saved to Profile > Live`);
         return;
       } catch (err) {
         if (attempt === 3) { toast(`Could not save live part ${part}: ${err.message}`); return; }
@@ -2038,15 +2074,54 @@
     paintGrid();
   }
 
+  function openExtendUpgradeSheet(reason) {
+    openSheetOverLive(`
+      <div class="flex flex-col gap-3 p-4 text-zinc-100">
+        <div class="flex items-center justify-between"><b class="text-lg">Continue Live Beyond 1 Hour</b><button data-close class="btn-ghost px-3 py-1">Close</button></div>
+        <p class="text-sm text-zinc-300">Your first <b>60 minutes (1 hour)</b> of live streaming and full replay recording are free.</p>
+        <p class="text-sm text-zinc-400">${esc(reason || "To keep going past 1 hour, add 30 minutes using 10 points or request an Extended Live Pass.")}</p>
+        <div class="rounded-xl bg-zinc-800 p-3 text-xs text-zinc-300">
+          <b>Extended Live Options (Paid by user):</b>
+          <ul class="mt-1 list-disc space-y-1 pl-4">
+            <li>+30 minutes — 10 points (instant when you have points)</li>
+            <li>Extended Live Pass (2h–6h) — contact owner / connect Play Billing</li>
+          </ul>
+        </div>
+        <button id="ext-req" class="btn-primary w-full">Request Extended Live Pass</button>
+        <button id="ext-end" class="btn-ghost w-full">End &amp; save my 1-hour live</button>
+        <p id="ext-msg" class="min-h-4 text-xs text-zing-cyan"></p>
+      </div>`);
+    $("#ext-end")?.addEventListener("click", () => endHostLive(true));
+    $("#ext-req")?.addEventListener("click", async () => {
+      const btn = $("#ext-req");
+      btn.disabled = true;
+      const { error } = await sb.from("live_upgrade_requests").insert({
+        user_id: S.user.id,
+        session_id: liveState ? liveState.id : null,
+        requested_hours: 2,
+        status: "pending",
+      });
+      if ($("#ext-msg")) {
+        $("#ext-msg").textContent = error
+          ? "Could not send request right now. Earn points from gifts to add time instantly."
+          : "Request sent! Once approved (or after Play Billing is connected), you can stream beyond 1 hour.";
+      }
+      if (error) btn.disabled = false;
+    });
+  }
+
   async function extendLive() {
     const btn = $("#lv-extend-btn");
     btn.disabled = true;
     const { data, error } = await sb.rpc("extend_live", { p_session: liveState.id, p_minutes: 30 });
     btn.disabled = false;
-    if (error) return toast(error.message);
+    if (error) return openExtendUpgradeSheet(error.message);
     liveState.expiresAt = Number(data);
+    if (liveState.replay) {
+      liveState.replay.maxMs = Math.min(REPLAY_HARD_MAX_MS, Math.max(liveState.replay.maxMs || 0, liveState.expiresAt - liveState.replay.startedAt + 120000));
+    }
     $("#lv-extend").classList.add("hidden");
-    toast("Added 30 minutes");
+    toast("Added 30 minutes (full replay continues!)");
   }
 
   function tickTimer() {
@@ -2230,7 +2305,8 @@
     host.appendChild(spin);
   }
 
-  // Asks the server to start recording this live (one MP4 file, written straight to Storage).
+  // Starts live recording: uses free client-side MediaRecorder when the server returns mode="client"
+  // (default $0 LiveKit Egress mode), or server-side LiveKit Egress when enabled on the server.
   async function startServerRecording(sid) {
     try {
       const postStart = async () => {
@@ -2249,11 +2325,18 @@
         r = await postStart();
       }
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) toast("Recording could not start: " + (j.error || r.status));
-      else if (j.restream === "started") toast("Restream: your live is going out to Restream");
-      else if (j.restream === "failed") toast("Restream could not start: " + (j.restream_error || "unknown error"));
-    } catch (err) {
-      toast("Recording could not start: " + err.message);
+      if (!r.ok) {
+        beginReplay();
+        toast("Using device recording for this live");
+        return;
+      }
+      if (j.mode === "client") {
+        beginReplay();
+      }
+      if (j.restream === "started") toast("Restream: your live is going out to Restream");
+      else if (j.restream === "failed") toast("Restream could not start right now.");
+    } catch {
+      beginReplay();
     }
   }
 
@@ -2264,11 +2347,12 @@
   ]);
 
   // Ends the host's live. The live closes on this phone and for viewers at once; nothing waits for the network.
-  // The server then stops the recording in the background (keep=true: the webhook saves it to the Live tab).
+  // Sets keepReplay so client-side recording respects Save vs Delete, and notifies /api/live-stop.
   async function endHostLive(keep) {
     if (!liveState || liveState.ending) return;
     const live = liveState;
     live.ending = true;
+    live.keepReplay = Boolean(keep);
     closeSheet();
     withLimit(sendData({ t: "end" }), 1500);
     withLimit(sb.rpc("end_live", { p_session: live.id }), 4000);
@@ -3023,9 +3107,7 @@
       $("#v-post").disabled = true;
       msg("");
       if (isImage(chosen)) {
-        return msg("Posts are videos (Reels). Choose an MP4, WebM or MOV video.");
-        if (chosen.type !== "image/jpeg" && chosen.type !== "image/png") return msg("Choose a JPEG or PNG photo.");
-        if (chosen.size > MAX_IMAGE_BYTES) return msg(`Photo must be under ${MAX_IMAGE_BYTES / 1048576} MB.`);
+        return msg("Posts are videos (Reels). Choose an MP4, WebM or MOV video (max 25 MB, 60s).");
       } else {
         if (!VIDEO_TYPES.includes(chosen.type)) return msg("Choose an MP4, WebM or MOV video.");
         if (chosen.size > MAX_BYTES) return msg(`Video must be under ${MAX_BYTES / 1048576} MB.`);
@@ -3502,15 +3584,12 @@
     </button>`;
   }
 
-  // Plain-language next step for the known storage and recording errors.
+  // Plain-language next step for known recording errors (never exposes server config to users).
   function recordingHint(err) {
-    if (/InvalidAccessKeyId/.test(err)) return "The S3 Access Key ID in Vercel is wrong or was deleted. In Supabase > Storage > S3 Connection, create a new key, then update S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY in Vercel and redeploy.";
-    if (/SignatureDoesNotMatch/.test(err)) return "The S3 Secret Access Key in Vercel does not belong to the Access Key ID. Copy both again from the same key in Supabase, then redeploy.";
-    if (/NoSuchBucket/.test(err)) return "S3_BUCKET must be exactly: videos";
-    if (/413|too large|EntityTooLarge/i.test(err)) return "The file is larger than the bucket limit. Check the file size limit of the videos bucket.";
-    if (/no recording/i.test(err)) return "LiveKit has no recording for this live. Check that Egress is enabled in LiveKit.";
-    if (/Start signal not received/i.test(err)) return "The live ended before LiveKit started the recorder. Very short lives (under about 30 seconds) cannot be recorded. Test with a live of at least 1 minute.";
-    return "";
+    if (/413|too large|EntityTooLarge/i.test(err)) return "This recording was too large to save. Shorter lives save more reliably.";
+    if (/Start signal not received/i.test(err)) return "Very short lives (under about 30 seconds) cannot be recorded.";
+    if (/not available|no recording/i.test(err)) return "No server recording was found for this live.";
+    return "Please try again later.";
   }
 
   // Asks the server to save any finished live recording of this user. Returns per-live results.
@@ -3522,10 +3601,10 @@
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token || ""}` },
       });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) return { results: [{ state: "error", error: j.error || `server answered ${r.status}` }], config: null };
-      return { results: j.results || [], config: j.config || null };
-    } catch (err) {
-      return { results: [{ state: "error", error: err.message }], config: null };
+      if (!r.ok) return { results: [] };
+      return { results: j.results || [], mode: j.mode || "client" };
+    } catch {
+      return { results: [] };
     }
   }
 
@@ -3557,30 +3636,51 @@
         if (newest && newest.state !== "saved" && newest.state !== "deleted") {
           const body = newest.state === "processing"
             ? "Still saving your live video. Please wait a minute and open this tab again."
-            : "Recording problem: " + esc(newest.error || newest.state) + "<br>" + esc(recordingHint(newest.error || ""));
-          const c = sync.config;
-          const cfg = c ? `<br><span class="text-zinc-400">Settings in use: region ${esc(c.region)}, bucket ${esc(c.bucket)}, endpoint ${c.endpointOk ? "OK" : "wrong host " + esc(c.endpointHost) + " (should be okwvnklmvxutpwoatwiu.supabase.co)"}, key ID length ${c.accessKeyIdLength}, secret length ${c.secretLength}${c.secretSameAsKeyId ? " (the secret is the SAME as the key ID: wrong value in the secret field)" : ""}.</span>` : "";
-          notice = `<p class="col-span-3 mb-2 rounded-lg bg-zinc-800 p-2 text-xs text-zinc-200">${body}${cfg}</p>`;
+            : esc(recordingHint(newest.error || newest.state));
+          notice = `<p class="col-span-3 mb-2 rounded-lg bg-zinc-800 p-2 text-xs text-zinc-200">${body}</p>`;
         }
       }
       const { data: rows, error } = await sb.from("videos").select("*")
-        .eq("owner_id", S.profileOwnerId).not("live_session_id", "is", null).order("created_at", { ascending: false }).limit(60);
+        .eq("owner_id", S.profileOwnerId).not("live_session_id", "is", null).order("created_at", { ascending: false }).limit(200);
       if (S.profileTab !== tab) return;
       if (error) {
         $("#pgrid").innerHTML = `<p class="col-span-3 px-4 py-8 text-center text-sm text-zinc-500">Could not load: ${esc(error.message)}</p>`;
         return;
       }
       const replays = (rows || []).map((r) => normalize(r, null));
-      $("#pgrid").innerHTML = notice + (replays.length
-        ? replays.map((v) => `<button data-replay="${esc(v.id)}" class="relative aspect-[9/16] overflow-hidden rounded bg-zinc-800">
-            ${v.thumbUrl
-              ? `<img src="${esc(v.thumbUrl)}" loading="lazy" alt="" class="h-full w-full object-cover" />`
-              : `<video src="${esc(v.videoUrl)}#t=1" muted playsinline preload="metadata" class="pointer-events-none h-full w-full object-cover"></video>`}
-            <span class="absolute left-1 top-1 rounded bg-zing-pink px-1.5 py-0.5 text-[10px] font-bold">Live Stream Video</span>
-            <span class="absolute bottom-1 left-1 rounded bg-black/50 px-1.5 py-0.5 text-[11px] font-bold">👁 ${fmt(v.viewCount)}</span>
-          </button>`).join("")
-        : `<p class="col-span-3 px-4 py-8 text-center text-sm text-zinc-500">No live videos yet. When you end a live, it is saved here.</p>`);
       S.liveReplays = replays;
+      // Group multi-part live replays into one clean card per live session (opens Part 1 and auto-plays all parts).
+      const groups = [];
+      const seen = new Map();
+      for (const v of replays) {
+        const key = v.liveId || v.id;
+        if (!seen.has(key)) {
+          const g = { key, parts: [v] };
+          seen.set(key, g);
+          groups.push(g);
+        } else {
+          seen.get(key).parts.push(v);
+        }
+      }
+      $("#pgrid").innerHTML = notice + (groups.length
+        ? groups.map((g) => {
+            g.parts.sort((a, b) => replayPartNumber(a) - replayPartNumber(b) || String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
+            const first = g.parts[0];
+            const totalViews = g.parts.reduce((sum, p) => sum + Number(p.viewCount || 0), 0);
+            const totalSec = g.parts.reduce((sum, p) => sum + Number(p.durationSeconds || 0), 0);
+            const durLabel = totalSec > 0 ? formatElapsed(totalSec * 1000) : "";
+            const thumb = g.parts.find((p) => p.thumbUrl)?.thumbUrl || "";
+            const titleLabel = String(first.title || "Live").replace(/\s*·\s*Part\s+\d+\s*$/i, "");
+            return `<button data-replay="${esc(first.id)}" class="relative aspect-[9/16] overflow-hidden rounded bg-zinc-800">
+            ${thumb
+              ? `<img src="${esc(thumb)}" loading="lazy" alt="${esc(titleLabel)}" class="h-full w-full object-cover" />`
+              : `<video src="${esc(first.videoUrl)}#t=1" muted playsinline preload="metadata" class="pointer-events-none h-full w-full object-cover"></video>`}
+            <span class="absolute left-1 top-1 rounded bg-zing-pink px-1.5 py-0.5 text-[10px] font-bold">Live${g.parts.length > 1 ? ` · ${g.parts.length} parts` : ""}</span>
+            ${durLabel ? `<span class="absolute right-1 top-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-bold">${esc(durLabel)}</span>` : ""}
+            <span class="absolute bottom-1 left-1 rounded bg-black/50 px-1.5 py-0.5 text-[11px] font-bold">👁 ${fmt(totalViews)}</span>
+          </button>`;
+          }).join("")
+        : `<p class="col-span-3 px-4 py-8 text-center text-sm text-zinc-500">No live videos yet. When you end a live, the full replay is saved here.</p>`);
       return;
     }
     if (tab === "saved" || tab === "liked") {
@@ -3686,7 +3786,7 @@
         for (const [inputId, column, label] of [["#ep-avatar", "avatar_url", "avatar"], ["#ep-cover", "cover_url", "cover"]]) {
           const file = $(inputId).files?.[0];
           if (!file) continue;
-          if (file.size > MAX_IMAGE_BYTES) throw new Error(`The ${label} must be under 10 MB.`);
+          if (file.size > MAX_IMAGE_BYTES) throw new Error(`The ${label} must be under ${MAX_IMAGE_BYTES / 1048576} MB.`);
           const ext = file.type === "image/png" ? "png" : "jpg";
           const path = `${S.user.id}/${label}-${Date.now()}.${ext}`;
           await uploadFile(path, file, null);
@@ -4200,6 +4300,9 @@
   $("#app").classList.add("light-screen");
   renderNav();
   paintAuthTabs("login");
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
 </script>
 </body>
 </html>
