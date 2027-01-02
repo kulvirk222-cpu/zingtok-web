@@ -80,6 +80,10 @@
     </div>
 
     <p id="auth-msg" class="min-h-5 text-sm text-zing-cyan"></p>
+    <p class="text-center text-xs text-zinc-500">
+      <a href="/privacy.html" target="_blank" rel="noopener" class="underline">Privacy Policy</a> ·
+      <a href="/delete-account.html" target="_blank" rel="noopener" class="underline">Delete Account</a>
+    </p>
   </section>
 
   <!-- Screens -->
@@ -4088,8 +4092,9 @@
     if (name === "about") {
       shell("Help and policies", `
         <div class="space-y-3 rounded-xl bg-white p-4 text-sm text-zinc-600">
-          <p>Help Center, Safety Center, Privacy Center and Terms are being written. The privacy policy draft is in the project's docs folder.</p>
-          <p>To report a problem, use the Report option on any post or profile.</p>
+          <p><a href="/privacy.html" target="_blank" rel="noopener" class="font-bold text-zing-pink underline">Privacy Policy</a></p>
+          <p><a href="/delete-account.html" target="_blank" rel="noopener" class="font-bold text-zing-pink underline">Account Deletion Info</a></p>
+          <p>To report a problem or abuse, use the Report or Block option on any post, comment, or profile.</p>
         </div>`);
       wireBack();
     }
